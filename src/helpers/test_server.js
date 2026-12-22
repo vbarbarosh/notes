@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 
 // Runs the given routes for a test, with an empty folder for the user's data.
-async function test_server(routes)
+async function test_server(routes, {user_uid = null} = {})
 {
     const user_dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-routes-'));
 
@@ -14,7 +14,7 @@ async function test_server(routes)
     app.use(body_parser.json());
     app.use(function (req, res, next) {
         req.user_dir = user_dir;
-        req.user_uid = null;
+        req.user_uid = user_uid;
         next();
     });
     express_routes(app, routes);

@@ -332,6 +332,10 @@ not run a `src/jobs/<job_name>/bin/run` handler to completion. Instead it keeps
 an interactive `bash` shell alive and lets the user drive it from the browser
 like a normal terminal.
 
+It is off until `NOTES_TERMINALS` is `true` or `1`, since the shell reaches the
+notes of every user, and it needs a signed-in user. Otherwise the server answers
+403, the list of jobs says `terminals: false`, and the pages do not offer it.
+
 Because of this, the terminal job intentionally deviates from the standard
 handler execution contract:
 

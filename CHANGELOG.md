@@ -13,12 +13,18 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   each that wrote a note has a folder in `data-notes/users/`. To let visitors
   make accounts, put `AUTHWALL_SIGN_UP=true` in `.env`.
 
+- The terminal is off until `NOTES_TERMINALS=true` is set, in `.env` with Docker
+  Compose. `TERMINAL_ENABLED` is no longer read.
+
 ### Security
 
 - A request with a broken address can no longer stop the server.
 
 - In the setup of `docker-compose.yaml` whoever reached the sign-in page could
   make an account, open a terminal and read everyone's notes.
+
+- The terminal is off by default, and a note's menu does not offer it then. It
+  is a shell for whoever signs in, and reads the notes of every user.
 
 ## 1.1.0, 2026/12/22
 

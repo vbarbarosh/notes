@@ -27,8 +27,7 @@ computer only:
     docker compose up
     # http://localhost:3000 — sign in via authwall (seed user foo, password foo)
 
-Whoever signs in can open a terminal in the container. To open the app to a
-network, first give it a user of your own, in `.env`:
+To open the app to a network, first give it a user of your own, in `.env`:
 
     AUTHWALL_SEED=me:a-long-password
     NOTES_LISTEN=0.0.0.0
@@ -36,8 +35,11 @@ network, first give it a user of your own, in `.env`:
 A `foo` made by an earlier start stays: change its password.
 
 The sign-in page makes no accounts: the users are those of `AUTHWALL_SEED`.
-With `AUTHWALL_SIGN_UP=true` in `.env` every visitor can make one, and with it
-open a terminal.
+With `AUTHWALL_SIGN_UP=true` in `.env` every visitor can make one.
+
+With `NOTES_TERMINALS=true` in `.env` the **⋯** menu of a note opens a terminal
+in the folder of the note. It is a shell in the container and reads the notes of
+every user: leave it off when you are not the only one.
 
 ## Docker image
 

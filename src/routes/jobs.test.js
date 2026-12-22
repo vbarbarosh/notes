@@ -43,6 +43,67 @@ describe('jobs routes', function () {
     }
 });
 
+describe('opening a terminal', function () {
+    this.timeout(30000);
+    const {NOTES_TERMINALS, SHELL} = process.env;
+    let app;
+
+    beforeEach(() => process.env.SHELL = 'true'); // a shell that ends at once
+
+    afterEach(async function () {
+        restore_env({NOTES_TERMINALS, SHELL});
+        await app.close();
+    });
+
+    it('is refused until NOTES_TERMINALS turns it on', async function () {
+        await run({user_uid: 'alice'});
+        for (const value of [undefined, '', 'false', '0', 'no']) {
+            restore_env({NOTES_TERMINALS: value});
+            assert.deepEqual(await open_terminal(), {offered: false, status: 403}, String(value));
+        }
+    });
+
+    it('is offered to a signed-in user once it is on', async function () {
+        await run({user_uid: 'alice'});
+        for (const value of ['true', '1', ' TRUE ']) {
+            restore_env({NOTES_TERMINALS: value});
+            assert.deepEqual(await open_terminal(), {offered: true, status: 201}, value);
+        }
+    });
+
+    it('is refused without a user, even when it is on', async function () {
+        await run({user_uid: null});
+        restore_env({NOTES_TERMINALS: 'true'});
+        assert.deepEqual(await open_terminal(), {offered: false, status: 403});
+    });
+
+    async function run({user_uid}) {
+        app = await test_server(jobs_routes, {user_uid});
+        await fs.mkdir(path.join(app.user_dir, 'notes', NOTE_UID), {recursive: true});
+    }
+
+    // What the list of jobs says, what the server answers; the job is over when it returns.
+    async function open_terminal() {
+        const {terminals: offered} = await (await app.send_json('GET', '/api/v1/jobs')).json();
+        const {status} = await app.send_json('POST', '/api/v1/jobs/terminal', {note_uid: NOTE_UID});
+        while ((await fs.readdir(path.join(app.user_dir, 'jobs', 'active'))).length) {
+            await new Promise(v => setTimeout(v, 50));
+        }
+        return {offered, status};
+    }
+
+    function restore_env(values) {
+        for (const [name, value] of Object.entries(values)) {
+            if (value === undefined) {
+                delete process.env[name];
+            }
+            else {
+                process.env[name] = value;
+            }
+        }
+    }
+});
+
 describe('the terminal of a job', function () {
     let server;
 

@@ -37,6 +37,7 @@ const app = Vue.createApp({
             <note-card
                 v-bind:note="note"
                 v-bind:jobs="jobs"
+                v-bind:terminals="terminals"
                 v-bind:editing="editing_notes"
                 v-bind:hovered-note-uid="mouseover_note_uid"
                 v-bind:hovered-file-path="mouseover_file_path"
@@ -97,6 +98,7 @@ const app = Vue.createApp({
             jobs_event_source: null,
             jobs_refresh_timer: null,
             seen_terminal_job_uids: [],
+            terminals: false, // whether a terminal can be opened here
             terminal_job: null,
         };
     },
@@ -146,6 +148,7 @@ const app = Vue.createApp({
             });
 
             this.jobs = items;
+            this.terminals = data.terminals;
             this.jobs_loaded = true;
             this.seen_terminal_job_uids = Array.from(new Set([
                 ...this.seen_terminal_job_uids,

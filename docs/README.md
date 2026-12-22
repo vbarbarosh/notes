@@ -52,6 +52,10 @@ POST /api/v1/jobs/:job_uid/confirm          Confirm a finished or failed job
 WS /api/v1/jobs/:job_uid/tty                Connect to an interactive terminal job
 ```
 
+The list of jobs also says `terminals`: whether the user can start a `terminal`
+job. Without `NOTES_TERMINALS=true`, or without a user, it is `false`, and
+`POST /api/v1/jobs/terminal` answers 403.
+
 ## Resource routes
 
 ```

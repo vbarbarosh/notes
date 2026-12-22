@@ -2,6 +2,7 @@ app.component('note-card', {
     props: {
         note: {type: Object, required: true},
         jobs: {type: Array, default: () => []},
+        terminals: {type: Boolean, default: false}, // whether a terminal can be opened here
         activeUid: {type: String, default: null},
         editing: {type: Map, default: () => new Map()}, // uid → {body}, the texts being typed (owned by parent)
         selectedTags: {type: Array, default: () => []},
@@ -325,7 +326,9 @@ app.component('note-card', {
             if (has_facebook_reel(note.body)) {
                 out.push({key: 'facebook-reel', label: '📘', title: 'Download Facebook reel', disabled: !!this.note_active_job('facebook-reel'), run: this.click_facebook_reel});
             }
-            out.push({key: 'terminal', label: '🖥️', title: 'Open a terminal in this note', run: this.click_terminal});
+            if (this.terminals) {
+                out.push({key: 'terminal', label: '🖥️', title: 'Open a terminal in this note', run: this.click_terminal});
+            }
             if (this.note_has_pdf) {
                 out.push({key: 'pdf', label: 'PDF', title: 'Open PDF app', href: `/pdf.html?note=${note.uid}`, css: 'note-pdf-link'});
             }

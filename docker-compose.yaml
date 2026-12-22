@@ -19,6 +19,8 @@ services:
     image: vbarbarosh/notes
     restart: unless-stopped
     environment:
+      # true: whoever signs in gets a shell here, which reads everyone's notes.
+      NOTES_TERMINALS: ${NOTES_TERMINALS:-false}
       YT_DLP_PROXY: ${YT_DLP_PROXY:-}
       YT_DLP_TOR: ${YT_DLP_TOR:-false}
       YT_DLP_COOKIES_FILE: ${YT_DLP_COOKIES_FILE:-}

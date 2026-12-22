@@ -19,12 +19,6 @@ const {WebSocketServer, WebSocket} = require('ws');
 
 const TERMINAL_SCROLLBACK_MAX = 256*1024;
 
-// The terminal job hands the caller an interactive shell inside the container.
-// It is disabled unless the request is authenticated (carries X-Auth-User), so
-// an app reachable without the authwall proxy can not spawn an anonymous shell.
-// Set TERMINAL_ENABLED=false to turn the feature off entirely.
-const TERMINAL_ENABLED = process.env.TERMINAL_ENABLED !== 'false' && process.env.TERMINAL_ENABLED !== '0';
-
 // Cap concurrent live shells per user so a caller can not exhaust container
 // memory/PIDs by opening terminals without bound.
 const MAX_TERMINALS_PER_USER = Math.max(1, Number(process.env.MAX_TERMINALS_PER_USER) || 5);
@@ -80,7 +74,10 @@ async function jobs_list(req, res)
     });
 
     items.sort((a, b) => fcmp_strings_ascii(b.created_at || b.uid, a.created_at || a.uid));
-    res.send(list_response(filter_jobs(items, req.query), req.query));
+    res.send({
+        ...list_response(filter_jobs(items, req.query), req.query),
+        terminals: terminals_enabled() && !!req.user_uid,
+    });
 }
 
 function filter_jobs(items, query)
@@ -370,14 +367,23 @@ function spawn_job_process({job_root, run_file, note_root, status})
     });
 }
 
+// The terminal job hands the caller an interactive shell inside the container,
+// with the notes of every user in its reach: it is off until it is turned on.
+// Even then it needs an authenticated request (one with X-Auth-User), so an app
+// reachable without the authwall proxy can not spawn an anonymous shell.
+function terminals_enabled()
+{
+    return ['true', '1'].includes(String(process.env.NOTES_TERMINALS || '').trim().toLowerCase());
+}
+
 // Terminal jobs deviate from the batch `bin/run` contract: instead of a
 // spawn-and-redirect process, they keep an interactive bash PTY alive as a
 // child of this server process. The PTY is reached over a WebSocket (see
 // `attach_ws`), so the session has to be tracked in memory.
 async function jobs_create_terminal(req, res, note_root_name, note_root)
 {
-    if (!TERMINAL_ENABLED) {
-        res.status(403).send('Terminal is disabled');
+    if (!terminals_enabled()) {
+        res.status(403).send('Terminals are off, NOTES_TERMINALS=true turns them on');
         return;
     }
     if (!req.user_uid) {
