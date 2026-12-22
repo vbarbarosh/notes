@@ -88,6 +88,12 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   whose folder has a name. One not saved yet is pale; one that could not be
   saved is taken back, and the page says so, with **Try again**.
 
+- What you type on the files page while a file is being saved is saved too, and
+  so is what you type without a pause or right before you close the page. A save
+  that takes long shows as "saving…" at the bottom. One that fails or gets no
+  answer shows there in red, with the reason, and is tried again by itself. In
+  both cases the page asks before you close it.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

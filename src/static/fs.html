@@ -15,6 +15,7 @@
 </script>
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
+<script src="/js/format-save-error.js"></script>
 
 <style>
   *{box-sizing:border-box}
@@ -62,6 +63,17 @@
   .search-wrap #search-clear[hidden]{display:none}
   .tree{flex:1;overflow-y:auto;overflow-x:hidden;padding:2px 0 10px}
   .sb-foot{height:34px;flex:none;display:flex;align-items:center;padding:0 14px;border-top:1px solid var(--border);font-size:11px;color:var(--muted)}
+
+  #footcount {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #footcount.failed {
+    color: #ef4444;
+    font-weight: 600;
+  }
 
   .row{display:flex;align-items:center;min-height:36px;padding:4px 8px;margin:2px 6px;border-radius:8px;cursor:pointer;user-select:none}
   .row:hover{background:var(--hover)}
@@ -339,7 +351,17 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   try{ NOTE = new URLSearchParams(location.search).get('note') || null; }catch(e){}
   var NOTE_SETTINGS_PATH = 'apps/sandbox/settings.json';
   var NOTE_DEFAULTS = { activeId:null, title:'Sandbox', sidebarW:248, editorPct:0.5, consoleOpen:false, consoleH:180, consoleTable:false, sidebarHidden:false, jsonMode:'tree', templates:{}, viewState:{} };
-  var noteSaveTimer = null, noteDirty = false, noteBlocked = false, noteErrShown = false;
+  const NOTE_SAVE_MS = 800; // after the last change
+  const NOTE_SAVE_MAX_MS = 5000; // after the first one, however steadily one types
+  const NOTE_RETRY_MS = 5000; // after a save that failed, then twice as long each time
+  const NOTE_RETRY_MAX_MS = 60000;
+  const NOTE_SLOW_MS = 1000; // a save that takes longer is told, a quick one would only flicker
+  const NOTE_ANSWER_MS = 30000; // without an answer a request is given up, or it would hold up all after it
+  const NOTE_SLOWEST_BYTES_PER_MS = 10; // on a slow line a big file gets as much more time as it needs
+  const NOTE_KEEPALIVE_MAX_BYTES = 60000; // browsers send 64 KB at most for a page that is gone
+  var noteSaveTimer = null, noteDirtySince = 0, noteBlocked = false, noteErrShown = false;
+  var noteFailure = '', noteRetryMs = NOTE_RETRY_MS; /* noteFailure: why the last save did not get through, until one does */
+  var noteIsSlow = false; /* a save takes long, until all is saved */
   var noteSettingsBusy = false, noteSettingsQueued = false, noteSettingsExists = false;
   var noteSyncBusy = false, noteSyncQueued = false, noteAssetPvTimer = null;
   var noteIndex = {}; /* file id -> {path, content}: last state confirmed on the server */
@@ -348,7 +370,12 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function noteFileUrl(path){ return '/api/v1/notes/' + NOTE + '/files/' + encodePath(path); }
   function noteReadUrl(path){ return '/r/' + NOTE + '/files/' + encodePath(path); }
   function noteHasKeys(o){ for(var k in o) return true; return false; }
-  function noteError(e){ if(!noteErrShown){ noteErrShown = true; showToast('Could not save to note (' + (e && e.message || e) + ')', true); } }
+  function noteError(e){ if(!noteErrShown){ noteErrShown = true; showToast('Could not save to note: ' + format_save_error(e, NOTE_SETTINGS_PATH), true); } }
+  function noteAssertOk(response) {
+    if (!response.ok) {
+      throw Object.assign(new Error(`HTTP ${response.status}`), {status: response.status});
+    }
+  }
   function noteDiff(){
     var out = {}, k;
     for(k in NOTE_DEFAULTS){
@@ -365,63 +392,164 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     noteSettingsBusy = true;
     var fd = new FormData();
     fd.append('file', new Blob([JSON.stringify(diff, null, 4)], {type:'application/json'}), 'settings.json');
-    app_fetch(noteFileUrl(NOTE_SETTINGS_PATH), {method:'PUT', body:fd})
-      .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); noteSettingsExists = true; })
+    app_fetch(noteFileUrl(NOTE_SETTINGS_PATH), {method:'PUT', body:fd, signal:AbortSignal.timeout(NOTE_ANSWER_MS)})
+      .then(function(r){ noteAssertOk(r); noteSettingsExists = true; noteErrShown = false; })
       .catch(noteError)
       .then(function(){ noteSettingsBusy = false; if(noteSettingsQueued){ noteSettingsQueued = false; notePushSettings(); } });
   }
   function noteFileBlob(f){ return f.binary ? dataURLtoBlob(f.content) : new Blob([f.content == null ? '' : String(f.content)], {type:mimeForName(f.name)}); }
-  /* diff current workspace against noteIndex and replay as file-API calls */
-  function noteSyncNow(){
-    if(noteBlocked) return;
-    if(noteSyncBusy){ noteSyncQueued = true; return; }
-    var byId = {}, ops = [];
+  /* what the workspace holds and the server does not, as file-API calls in their order */
+  function noteOps(){
+    if(!NOTE || !S || noteBlocked) return [];
+    var byId = {}, out = [];
     S.files.forEach(function(f){ byId[f.id] = f; });
-    Object.keys(noteIndex).forEach(function(id){ if(!byId[id]) ops.push({op:'del', id:id, path:noteIndex[id].path}); });
+    Object.keys(noteIndex).forEach(function(id){ if(!byId[id]) out.push({op:'del', id:id, path:noteIndex[id].path}); });
     S.files.forEach(function(f){
       if(f._system || f._pending || f._error) return;
       var p = zipPath(f), ix = noteIndex[f.id];
-      if(!ix){ ops.push({op:'put', f:f, path:p}); return; }
-      if(ix.path !== p) ops.push({op:'move', f:f, from:ix.path, to:p});
-      if(ix.content !== f.content) ops.push({op:'put', f:f, path:p});
+      if(!ix){ out.push({op:'put', f:f, path:p}); return; }
+      if(ix.path !== p) out.push({op:'move', f:f, from:ix.path, path:p});
+      if(ix.content !== f.content) out.push({op:'put', f:f, path:p});
     });
     var sysf = fileById(NOTE_SYS_ID);
-    if(sysf && !sysf._pending && !sysf._error && noteBodyLast!==null && sysf.content!==noteBodyLast) ops.push({op:'body', f:sysf});
-    noteDirty = false;
-    if(!ops.length) return;
+    if(sysf && !sysf._pending && !sysf._error && noteBodyLast!==null && sysf.content!==noteBodyLast) out.push({op:'body', f:sysf});
+    return out;
+  }
+  // The index takes what was sent, not what the file holds when the answer comes: what was typed
+  // in between is still to be saved.
+  async function noteSend(o, options) {
+    const content = o.f?.content;
+    const index = o.f && noteIndex[o.f.id];
+    // A move that failed has left the file where it was.
+    const path = (o.op === 'put' && index) ? index.path : o.path;
+    const response = await noteRequest(o, path, options);
+    if (response.status === 404 && o.op === 'move') {
+      // It is not there any more: moved by a request whose answer was lost, or removed by
+      // another tab. The file is sent whole to its new path.
+      index.content = null;
+      noteSyncQueued = true;
+    }
+    else if (response.status !== 404 || o.op !== 'del') {
+      noteAssertOk(response);
+    }
+    switch (o.op) {
+    case 'del':
+      delete noteIndex[o.id];
+      break;
+    case 'move':
+      index.path = path;
+      break;
+    case 'body':
+      noteBodyLast = content;
+      break;
+    case 'put':
+      noteIndex[o.f.id] = {path, content};
+      break;
+    }
+  }
+  function noteRequest(o, path, options) {
+    const headers = {'Content-Type': 'application/json'};
+    switch (o.op) {
+    case 'del':
+      return app_fetch(noteFileUrl(path), {...options, method: 'DELETE'});
+    case 'move':
+      return app_fetch(noteFileUrl(o.from), {...options, method: 'PATCH', headers, body: JSON.stringify({path})});
+    case 'body':
+      return app_fetch(`/api/v1/notes/${NOTE}`, {...options, method: 'PATCH', headers, body: JSON.stringify({body: o.f.content})});
+    }
+    const form = new FormData();
+    form.append('file', noteFileBlob(o.f), o.f.name);
+    return app_fetch(noteFileUrl(path), {...options, method: 'PUT', body: form});
+  }
+  async function noteSyncNow() {
+    if (noteSyncBusy) {
+      noteSyncQueued = true;
+      return;
+    }
     noteSyncBusy = true;
-    var i = 0, failed = false;
-    (function next(){
-      if(i >= ops.length){
-        noteSyncBusy = false;
-        if(failed) noteDirty = true;
-        if(noteSyncQueued){ noteSyncQueued = false; noteSyncNow(); }
-        return;
+    const slow_timer = setTimeout(() => noteSetStatus(noteFailure, true), NOTE_SLOW_MS);
+    let failure = '';
+    let unsure = null; // a file whose request got no answer: where it is now is not known
+    for (const o of noteOps()) {
+      if (o.f && (o.f === unsure)) {
+        continue;
       }
-      var o = ops[i++], req;
-      if(o.op === 'del') req = app_fetch(noteFileUrl(o.path), {method:'DELETE'});
-      else if(o.op === 'move') req = app_fetch(noteFileUrl(o.from), {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:o.to})});
-      else if(o.op === 'body') req = app_fetch('/api/v1/notes/' + NOTE, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({body:o.f.content})});
-      else { var fd = new FormData(); fd.append('file', noteFileBlob(o.f), o.f.name); req = app_fetch(noteFileUrl(o.path), {method:'PUT', body:fd}); }
-      req.then(function(r){
-        if(!r.ok && !(o.op === 'del' && r.status === 404)) throw new Error('HTTP ' + r.status);
-        if(o.op === 'del') delete noteIndex[o.id];
-        else if(o.op === 'move'){ if(noteIndex[o.f.id]) noteIndex[o.f.id].path = o.to; }
-        else if(o.op === 'body') noteBodyLast = o.f.content;
-        else noteIndex[o.f.id] = {path:o.path, content:o.f.content};
-        noteErrShown = false;
-      }).catch(function(e){ failed = true; noteError(e); }).then(next);
-    })();
+      try {
+        await noteSend(o, {signal: AbortSignal.timeout(NOTE_ANSWER_MS + noteOpBytes(o)/NOTE_SLOWEST_BYTES_PER_MS)});
+      }
+      catch (error) {
+        failure = format_save_error(error, o.path);
+        unsure = error.status ? unsure : o.f;
+      }
+    }
+    clearTimeout(slow_timer);
+    noteSyncBusy = false;
+    // Still slow when more was typed meanwhile and waits for its turn.
+    noteSetStatus(failure, noteIsSlow && (noteSyncQueued || !!noteSaveTimer));
+    if (noteSyncQueued) {
+      noteSyncQueued = false;
+      noteSyncNow();
+    }
+    else if (failure && !noteSaveTimer) {
+      noteSaveTimer = setTimeout(noteSaveNow, noteRetryMs);
+      noteRetryMs = Math.min(noteRetryMs*2, NOTE_RETRY_MAX_MS);
+    }
   }
-  function noteScheduleSave(){
-    noteDirty = true;
+  function noteSetStatus(failure, is_slow) {
+    const is_new_failure = failure && (failure !== noteFailure);
+    noteFailure = failure;
+    noteIsSlow = is_slow;
+    renderFooter();
+    if (is_new_failure) {
+      showToast(`Could not save to note: ${failure}`, true);
+    }
+  }
+  function noteSaveNow() {
     clearTimeout(noteSaveTimer);
-    noteSaveTimer = setTimeout(function(){ noteSaveTimer = null; noteSyncNow(); notePushSettings(); }, 800);
+    noteSaveTimer = null;
+    noteDirtySince = 0;
+    noteSyncNow();
+    notePushSettings();
   }
-  window.addEventListener('pagehide', function(){
-    if(!NOTE || noteBlocked || !(noteDirty || noteSaveTimer)) return;
-    clearTimeout(noteSaveTimer); noteSaveTimer = null;
-    try{ noteSyncNow(); notePushSettings(); }catch(e){}
+  function noteScheduleSave() {
+    const now = Date.now();
+    noteDirtySince = noteDirtySince || now;
+    noteRetryMs = NOTE_RETRY_MS;
+    clearTimeout(noteSaveTimer);
+    noteSaveTimer = setTimeout(noteSaveNow, Math.max(0, Math.min(NOTE_SAVE_MS, noteDirtySince + NOTE_SAVE_MAX_MS - now)));
+  }
+  // A page on its way out gets no answers: all is sent at once, and nothing may wait for
+  // another, as a text does for the new name of its file.
+  function noteCanSendLast(ops) {
+    const bytes = ops.reduce((a, v) => a + noteOpBytes(v), 0);
+    return (bytes <= NOTE_KEEPALIVE_MAX_BYTES) && ((ops.length === 1) || !ops.some(v => v.op === 'move'));
+  }
+  function noteOpBytes(o) {
+    const around = 500; // the form around the file
+    switch (o.op) {
+    case 'put':
+      return fileBytes(o.f) + around;
+    case 'body':
+      return textBytes(JSON.stringify(o.f.content)) + around;
+    }
+    return around;
+  }
+  window.addEventListener('beforeunload', function (event) {
+    const ops = noteOps();
+    if (ops.length && (noteFailure || noteIsSlow || !noteCanSendLast(ops))) {
+      noteSaveNow();
+      event.preventDefault();
+    }
+  });
+  window.addEventListener('pagehide', function () {
+    const ops = noteOps();
+    const keepalive = noteCanSendLast(ops);
+    for (const o of ops) {
+      noteSend(o, {keepalive}).catch(e => console.warn('Not saved:', e));
+    }
+    if (noteSaveTimer) {
+      notePushSettings();
+    }
   });
   function blobToDataURL(b){ return new Promise(function(res, rej){ var r = new FileReader(); r.onload = function(){ res(String(r.result || '')); }; r.onerror = rej; r.readAsDataURL(b); }); }
   function noteParseListing(j){
@@ -1838,7 +1966,13 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>'
       : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"></path></svg>';
   }
-  function renderFooter(){ document.getElementById('footcount').textContent = S.files.length+' snippets · '+(NOTE ? (noteBlocked ? 'note sync unavailable' : 'synced to note') : 'saved locally'); }
+  function renderFooter() {
+    const status = !NOTE ? 'saved locally' : noteBlocked ? 'note sync unavailable' : noteIsSlow ? 'saving…' : 'synced to note';
+    const elem = document.getElementById('footcount');
+    elem.textContent = noteFailure ? `NOT saved: ${noteFailure}` : `${S.files.length} snippets · ${status}`;
+    elem.title = elem.textContent;
+    elem.classList.toggle('failed', !!noteFailure);
+  }
   function renderConsole(){
     var host=document.getElementById('console-host');
     if(!S.consoleOpen){ host.innerHTML=''; return; }
