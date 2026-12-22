@@ -5,9 +5,10 @@ services:
     environment:
       AUTHWALL_UPSTREAM_URL: http://notes:3000
       AUTHWALL_WEBSOCKETS: true
-      AUTHWALL_SEED: foo:foo
+      AUTHWALL_SEED: ${AUTHWALL_SEED:-foo:foo}
     ports:
-      - 3000:3000
+      # This computer only; NOTES_LISTEN=0.0.0.0 opens it to every network.
+      - ${NOTES_LISTEN:-127.0.0.1}:3000:3000
     volumes:
       - ./data-authwall:/app/data
 

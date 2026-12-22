@@ -21,10 +21,19 @@ gateway for protecting internal apps. Authwall sits in front of the app as a rev
 proxy, handles sign-in, and forwards each authenticated request with an `X-Auth-User`
 header, which the app picks up as the current user.
 
-The bundled `docker-compose.yaml` runs this setup out of the box:
+The bundled `docker-compose.yaml` runs this setup out of the box, for this
+computer only:
 
     docker compose up
     # http://localhost:3000 — sign in via authwall (seed user foo, password foo)
+
+Whoever signs in can open a terminal in the container. To open the app to a
+network, first give it a user of your own, in `.env`:
+
+    AUTHWALL_SEED=me:a-long-password
+    NOTES_LISTEN=0.0.0.0
+
+A `foo` made by an earlier start stays: change its password.
 
 ## YouTube downloads
 
