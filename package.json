@@ -1,6 +1,6 @@
 {
   "name": "@vbarbarosh/notes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A minimal note-taking app backed by the file system.",
   "main": "src/index.js",
   "scripts": {

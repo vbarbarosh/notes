@@ -5,6 +5,8 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 ## Unreleased
 
+## 1.1.0, 2026/12/22
+
 ### Upgrading
 
 - `docker-compose.yaml` opens the app to this computer only. To reach it from
