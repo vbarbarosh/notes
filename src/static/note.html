@@ -52,7 +52,7 @@ const app = Vue.createApp({
                 v-on:remove="remove_note"
                 v-on:remove-file="remove_note_file"
                 v-on:hover-file="hover_file"
-                v-on:uploaded="refresh" />
+                v-on:upload="upload_files" />
         </div>
 
         <uploads-panel />
@@ -101,7 +101,17 @@ const app = Vue.createApp({
     },
     methods: {
         refresh: async function () {
-            const [note, notes] = await Promise.all([api_notes_fetch(NOTE_UID), api_notes_list().then(v => v.items)]);
+            const key = 'refresh';
+            let note;
+            let notes;
+            try {
+                [note, notes] = await Promise.all([api_notes_fetch(NOTE_UID), api_notes_list().then(v => v.items)]);
+            }
+            catch (error) {
+                failures_add({key, title: 'The note did not load', error, retry: this.refresh});
+                return;
+            }
+            failures_remove(key);
             const parsed = parse_note_tags(note.body);
             const youtube_items = extract_youtube_items(note.body);
             const decorated = {
@@ -196,12 +206,31 @@ const app = Vue.createApp({
             this.editing_note = null;
         },
         remove_note: async function (note) {
-            await api_notes_remove({note_uid: note.uid});
+            const key = 'remove';
+            failures_remove(key);
+            try {
+                await api_notes_remove({note_uid: note.uid});
+            }
+            catch (error) {
+                failures_add({key, title: 'The note was not deleted', error, retry: () => this.remove_note(note)});
+                return;
+            }
             window.location.href = '/';
         },
         remove_note_file: async function (note, file) {
-            await api_notes_remove_file({note_uid: note.uid, filename: file.path});
+            const key = `remove:${file.path}`;
+            failures_remove(key);
+            try {
+                await api_notes_remove_file({note_uid: note.uid, filename: file.path});
+            }
+            catch (error) {
+                failures_add({key, title: `Not deleted: ${file.path}`, error, retry: () => this.remove_note_file(note, file)});
+                return;
+            }
             await this.refresh();
+        },
+        upload_files: async function (note, files) {
+            await do_upload_files(note.uid, files, this.refresh);
         },
         hover_file: function (note_uid, file_path) {
             this.mouseover_note_uid = note_uid;

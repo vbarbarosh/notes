@@ -33,6 +33,17 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The text of a note that could not be saved stays, in a message with **Try
   again**; the old text came back in its place.
 
+- What you write, upload or delete after your session has ended is not lost
+  without a word: the page says that you are signed out, and **Try again** does
+  it once you have signed in.
+
+- When one of several files fails to upload, the others show at once and the
+  failed one is named, with **Try again**. Of several files pasted into a note
+  all are stored, not the first one alone.
+
+- When the notes do not load, the page says why, with **Try again**; it stayed
+  empty.
+
 - YouTube videos play from a note again, and stand clear of the music player.
 
 - A recording with sound and no picture is shown as a sound, not as a video.

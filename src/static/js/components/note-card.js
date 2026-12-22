@@ -25,7 +25,7 @@ app.component('note-card', {
         'remove-file',
         'hover-file',
         'play-file',
-        'uploaded',
+        'upload',
     ],
     template: `
         <div v-on:paste="paste_note"
@@ -489,13 +489,13 @@ app.component('note-card', {
             elem.classList.remove('copied');
         },
         click_h2_paste: async function () {
-            const note_uid = this.note.uid;
+            const files = [];
             const items = await navigator.clipboard.read();
             for (const item of items) {
                 const blob = await item.getType('image/png');
-                await do_upload_file(note_uid, new File([blob], 'image.png'));
+                files.push(new File([blob], 'image.png'));
             }
-            this.$emit('uploaded', this.note);
+            this.upload_files(files);
         },
         click_actions_toggle: function () {
             this.menu_open = !this.menu_open;
@@ -560,30 +560,14 @@ app.component('note-card', {
         change_note_files: async function (event) {
             const files = await get_event_files(event);
             event.target.value = '';
-            if (!files.length) {
-                return;
-            }
-            await Promise.all(files.map(v => do_upload_file(this.note.uid, v)));
-            this.$emit('uploaded', this.note);
+            this.upload_files(files);
         },
-        paste_note: async function (event) {
-            const items = event.clipboardData && event.clipboardData.items;
-            if (!items) {
-                return;
-            }
-            let uploaded = false;
-            for (let i = 0; i < items.length; ++i) {
-                const item = items[i];
-                if (item.kind === 'file') {
-                    const file = item.getAsFile();
-                    if (file) {
-                        await do_upload_file(this.note.uid, file);
-                        uploaded = true;
-                    }
-                }
-            }
-            if (uploaded) {
-                this.$emit('uploaded', this.note);
+        paste_note: function (event) {
+            this.upload_files(Array.from(event.clipboardData.files));
+        },
+        upload_files: function (files) {
+            if (files.length) {
+                this.$emit('upload', this.note, files);
             }
         },
         dragenter_note: function (event) {
@@ -604,11 +588,7 @@ app.component('note-card', {
             event.preventDefault();
             this.drag_depth = 0;
             this.dropping = false;
-            const files = await get_event_files(event);
-            if (files.length) {
-                await Promise.all(files.map(v => do_upload_file(this.note.uid, v)));
-                this.$emit('uploaded', this.note);
-            }
+            this.upload_files(await get_event_files(event));
         },
     },
 });

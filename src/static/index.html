@@ -213,7 +213,7 @@ const app = Vue.createApp({
                         v-on:remove-file="remove_note_file"
                         v-on:hover-file="hover_file"
                         v-on:play-file="play_file"
-                        v-on:uploaded="refresh_preserving_note_files" />
+                        v-on:upload="upload_files" />
         </div>
 
         <uploads-panel />
@@ -522,7 +522,16 @@ const app = Vue.createApp({
             return false;
         },
         refresh: async function () {
-            const notes = await api_notes_list().then(v => v.items);
+            const key = 'refresh';
+            let notes;
+            try {
+                notes = await api_notes_list().then(v => v.items);
+            }
+            catch (error) {
+                failures_add({key, title: 'The notes did not load', error, retry: this.refresh});
+                return;
+            }
+            failures_remove(key);
             this.notes = this.merge_notes_from_backend(notes);
             this.prune_selected_tags();
             this.prune_link_focus();
@@ -769,6 +778,8 @@ const app = Vue.createApp({
             this.notes = this.notes.map(v => v.uid === uid ? fn(v) : v);
         },
         remove_note: async function (note) {
+            const key = `remove:${note.uid}`;
+            failures_remove(key);
             const index = this.notes.findIndex(v => v.uid === note.uid);
             const removed = this.notes[index];
             if (!this.pending_note_removals.includes(note.uid)) {
@@ -791,7 +802,7 @@ const app = Vue.createApp({
                         ...this.notes.slice(index),
                     ];
                 }
-                throw error;
+                failures_add({key, title: `Not deleted: ${note_label(note.body)}`, error, retry: () => this.remove_note(note)});
             }
         },
         save_note_edit: async function () {
@@ -851,6 +862,8 @@ const app = Vue.createApp({
         },
         remove_note_file: async function (note, file) {
             const key = this.file_removal_key(note.uid, file.path);
+            const failure_key = `remove:${key}`;
+            failures_remove(failure_key);
             const note_index = this.notes.findIndex(v => v.uid === note.uid);
             const current = this.notes[note_index];
             const file_index = (current?.files || []).findIndex(v => v.path === file.path);
@@ -891,8 +904,11 @@ const app = Vue.createApp({
                         };
                     });
                 }
-                throw error;
+                failures_add({key: failure_key, title: `Not deleted: ${file.path}`, error, retry: () => this.remove_note_file(note, file)});
             }
+        },
+        upload_files: async function (note, files) {
+            await do_upload_files(note.uid, files, () => this.refresh_preserving_note_files(note));
         },
         refresh_preserving_note_files: async function (note) {
             const anchor = this.capture_note_files_scroll_anchor(note);

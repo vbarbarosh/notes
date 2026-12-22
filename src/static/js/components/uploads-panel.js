@@ -42,10 +42,6 @@ async function do_upload_file_chunked(note_uid, file, uid)
     const filename = file.name || String(file.fullPath || '').split('/').filter(Boolean).pop() || 'file';
 
     const {upload_id} = await api_files_upload_start({filename, total_chunks, total_size: file.size});
-    // An answer of something else than the app: every chunk would go nowhere.
-    if (!upload_id) {
-        throw new Error('The upload did not start');
-    }
 
     for (let i = 0; i < total_chunks; i++) {
         const start = i*CHUNK_SIZE;
@@ -64,6 +60,27 @@ async function do_upload_file_chunked(note_uid, file, uid)
     }
 
     return api_files_upload_assemble({upload_id, note_uid});
+}
+
+// Uploads every file it can, and calls `refresh` for those. The ones that failed
+// are told in one message, where they can be tried again.
+async function do_upload_files(note_uid, files, refresh)
+{
+    const errors = await Promise.all(files.map(v => do_upload_file(note_uid, v).then(() => null, e => e)));
+    const failed_files = files.filter((v, i) => errors[i]);
+    const is_any_stored = failed_files.length < files.length;
+    if (is_any_stored) {
+        await refresh();
+    }
+    if (failed_files.length) {
+        const count = is_any_stored ? `, ${failed_files.length} of ${files.length} files` : '';
+        failures_add({
+            key: `upload:${++uploads_uid_seq}`,
+            title: `Not uploaded${count}: ${failed_files.map(v => v.name).join(', ')}`,
+            error: errors.find(Boolean),
+            retry: () => do_upload_files(note_uid, failed_files, refresh),
+        });
+    }
 }
 
 app.component('uploads-panel', {

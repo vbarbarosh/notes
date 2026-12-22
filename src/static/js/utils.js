@@ -295,32 +295,32 @@ function urlmod(url, params)
 
 function http_get_json(url, options)
 {
-    return axios.get(url, {responseType: 'json', ...options}).then(v => v.data);
+    return http_data(axios.get(url, {responseType: 'json', ...options}));
 }
 
 function http_post_json(url, body, options)
 {
-    return axios.post(url, body, {responseType: 'json', ...options}).then(v => v.data);
+    return http_data(axios.post(url, body, {responseType: 'json', ...options}));
 }
 
 function http_post_utf8(url, body, options)
 {
-    return axios.post(url, body, {responseType: 'text', ...options}).then(v => v.data);
+    return http_data(axios.post(url, body, {responseType: 'text', ...options}));
 }
 
 function http_put_json(url, body, options)
 {
-    return axios.put(url, body, {responseType: 'json', ...options}).then(v => v.data);
+    return http_data(axios.put(url, body, {responseType: 'json', ...options}));
 }
 
 function http_patch_json(url, body, options)
 {
-    return axios.patch(url, body, {responseType: 'json', ...options}).then(v => v.data);
+    return http_data(axios.patch(url, body, {responseType: 'json', ...options}));
 }
 
 function http_delete(url, options)
 {
-    return axios.delete(url, {responseType: 'text', ...options}).then(v => v.data);
+    return http_data(axios.delete(url, {responseType: 'text', ...options}));
 }
 
 // const items = [];
@@ -354,7 +354,44 @@ function http_multipart(method, url, items, options)
             form.append(item.name, item.body);
         }
     }
-    return axios[method](url, form, options).then(v => v.data);
+    return http_data(axios[method](url, form, options));
+}
+
+const HTTP_SESSION_CHECK_MS = 5000;
+
+// What the server answered. The sign-in proxy in front of the app sends every
+// request made without a session to its own page. After a POST the browser
+// follows, and the page arrives as if the app had answered; after any other
+// change it goes round until it gives up, as if there were no server.
+async function http_data(promise)
+{
+    try {
+        const {headers, data} = await promise;
+        if (!String(headers['content-type']).startsWith('text/html')) {
+            return data;
+        }
+    }
+    catch (error) {
+        if (error.response || !await is_signed_out()) {
+            throw error;
+        }
+    }
+    throw Object.assign(new Error('You are signed out. Open the notes in another tab, sign in there, then try again'), {is_signed_out: true});
+}
+
+async function is_signed_out()
+{
+    try {
+        const response = await fetch('/api/v1/notes?limit=1', {
+            cache: 'no-store',
+            redirect: 'manual',
+            signal: AbortSignal.timeout(HTTP_SESSION_CHECK_MS),
+        });
+        return response.type === 'opaqueredirect';
+    }
+    catch {
+        return false;
+    }
 }
 
 
