@@ -422,12 +422,15 @@ async function jobs_create_terminal(req, res, note_root_name, note_root)
 
     await fs_mkdirp(fs_path_resolve(job_root, 'tmp'));
     await write_job_status(job_root, status);
-    spawn_terminal_session({job_root, note_root, status});
+    const running_status = spawn_terminal_session({job_root, note_root, status});
     emit_jobs_changed(req.user_uid);
 
-    res.status(201).send(await read_job_status(job_root));
+    // Not read from the folder: its status may be half written, and a shell that
+    // ended at once has moved the folder away.
+    res.status(201).send(running_status);
 }
 
+// Returns the status of the job, now running.
 function spawn_terminal_session({job_root, note_root, status})
 {
     const shell = process.env.SHELL || 'bash';
@@ -452,15 +455,15 @@ function spawn_terminal_session({job_root, note_root, status})
     };
     terminal_sessions.set(session_key(status.user_uid, status.uid), session);
 
-    const running_status = {
+    const out = {
         ...status,
         pid: pty.pid,
         status: 'running',
         user_friendly_status: 'Terminal running',
         started_at: new Date().toJSON(),
     };
-    write_job_status(job_root, running_status)
-        .then(() => emit_jobs_changed(running_status.user_uid))
+    write_job_status(job_root, out)
+        .then(() => emit_jobs_changed(out.user_uid))
         .catch(console.error);
 
     pty.onData(function (data) {
@@ -479,6 +482,8 @@ function spawn_terminal_session({job_root, note_root, status})
     pty.onExit(function ({exitCode, signal}) {
         finish_terminal_session(session, exitCode, signal).catch(console.error);
     });
+
+    return out;
 }
 
 async function finish_terminal_session(session, exit_code, signal)

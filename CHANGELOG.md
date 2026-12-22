@@ -31,6 +31,8 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - Of several files with one name uploaded at once, such as pasted pictures, all
   are kept; some replaced others.
 
+- Opening a terminal no longer fails now and then with "An error occurred".
+
 ## 1.1.0, 2026/12/22
 
 ### Upgrading
