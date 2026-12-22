@@ -5,9 +5,16 @@ A note-taking app backed by the file system: an Express server (`src/index.js`,
 `src/static/`. Each note is a directory under `data/`; background jobs
 (YouTube, Facebook reels) run as separate processes from `src/jobs/*/bin/run`.
 
-- `bin/configure` after a pull; `bin/run`, `bin/watch`, `bin/test`,
-  `bin/build`, `bin/deploy`. `npm test` runs the mocha tests next to their
-  files (`src/**/*.test.js`).
+- `bin/configure` after a pull; `bin/run`, `bin/watch`, `bin/test`. `npm test`
+  runs the mocha tests next to their files (`src/**/*.test.js`).
+- `bin/build` makes the docker image and starts it once to try it
+  (`bin/self-check`). `bin/release major|minor|patch` makes a release: it bumps
+  the version, commits, tags and pushes, and the run of the tag
+  (`.github/workflows/release.yml`) tests it and pushes its image by
+  `bin/deploy`.
+- [CHANGELOG.md](CHANGELOG.md): a change that is noticed by those who use the
+  app or run it adds its line under `## Unreleased`, in the same commit, in
+  their words. What they must do when upgrading goes under `### Upgrading`.
 - `npm run lint` checks `src/` against the rulebook (below).
 - [README.md](README.md) — what the app does; [docs/README.md](docs/README.md)
   — the API; [docs/youtube.md](docs/youtube.md) — yt-dlp setup on a VPS;
@@ -43,6 +50,8 @@ extensionless `src/jobs/*/bin/run` are not read by it and are checked by hand.
   FILE-17 is the rulebook's own repository, not this one.
 - **PROJ** — the layout, `bin/` verbs, `data/`, `config/`, the README.
 - **GIT** — commit titles and bodies.
+- **REL** — REL-03 to REL-06, for `bin/release`; a release is a docker image,
+  not a `dist/`.
 - **LOG** — the server's logs in `data/logs/` and the jobs' output.
 - **CSS** — CSS-07, CSS-11, CSS-12, CSS-13 for `src/static/css/theme.css`
   and the pages' styles; the utility-class rules (CSS-01 to CSS-06, CSS-10)
@@ -58,7 +67,7 @@ extensionless `src/jobs/*/bin/run` are not read by it and are checked by hand.
 ### Rule groups that do not apply
 
 - **SQL** — no SQL in this project.
-- **REL** — no released `dist/`; the app ships as a docker image.
+- **REL** REL-01, REL-02 — no released `dist/`.
 - **DOC** DOC-01 to DOC-05, DOC-11, DOC-13 — no two-half documents,
   manually approved rules or glossaries here.
 - **VUE** VUE-01, VUE-02 (the Vue 2 globals mixin) and VUE-12 to VUE-14

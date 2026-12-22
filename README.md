@@ -35,6 +35,18 @@ network, first give it a user of your own, in `.env`:
 
 A `foo` made by an earlier start stays: change its password.
 
+## Docker image
+
+Every release is an image on Docker Hub,
+[vbarbarosh/notes](https://hub.docker.com/r/vbarbarosh/notes), under three
+tags: its version, as `1.1.0`, its major version, `1`, and `latest`. To run it
+without the sign-in, for this computer only:
+
+    docker run -p 127.0.0.1:3000:3000 -v notes-data:/app/data vbarbarosh/notes
+
+[CHANGELOG.md](CHANGELOG.md) says what each release changed, and what to do
+when upgrading.
+
 ## YouTube downloads
 
 Add a YouTube link to a note, then open its **⋯** menu and choose **Download

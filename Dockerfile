@@ -23,6 +23,10 @@ ENV PATH="/opt/yt-dlp/bin:${PATH}"
 USER node
 WORKDIR /app
 
+# A new volume takes the owner of the folder it is mounted on: the server can
+# write to it.
+RUN mkdir data
+
 ENV LISTEN=0.0.0.0
 ENV LOG_FILE=/dev/stdout
 ENV NODE_ENV=production

@@ -16,6 +16,13 @@ EXIT_MESSAGE="${RED}bin/build failed${RESET}"
 trap 'echo -e "$EXIT_MESSAGE"' EXIT
 cd $scriptdir/..
 
-docker build -t vbarbarosh/notes .
+# bin/deploy reads these two back: it pushes the image of its own commit only.
+docker build \
+    --label org.opencontainers.image.version="$(node -p "require('./package.json').version")" \
+    --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
+    --label org.opencontainers.image.source=https://github.com/vbarbarosh/notes \
+    -t vbarbarosh/notes .
+
+bin/self-check
 
 EXIT_MESSAGE="${GREEN}bin/build succeeded${RESET}"

@@ -1,0 +1,49 @@
+# A release. bin/release pushes a v* tag, and this run tests that commit,
+# builds its image, starts it (bin/self-check) and pushes it to Docker Hub as
+# 1.2.3, 1 and latest. Whatever fails, fails before the push.
+#
+# It signs in to Docker Hub with two secrets of the repository:
+# DOCKERHUB_USERNAME, and DOCKERHUB_TOKEN, an access token that may write.
+
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 26 # as in the Dockerfile
+    - run: npm ci
+    - run: bin/test
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: release
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+    # An older tag pushed late would take latest back to its version.
+    - name: Check that the tag is the newest one of main
+      run: |
+        git merge-base --is-ancestor HEAD origin/main
+        test "$(git tag --merged origin/main --list 'v*' --sort=-version:refname | head -n 1)" = "$GITHUB_REF_NAME"
+    # Before the sign-in: nothing that is built can read the token.
+    - run: bin/build
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+    - run: bin/deploy

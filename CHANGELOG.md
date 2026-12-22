@@ -1,0 +1,47 @@
+# Changelog
+
+What changes for those who use notes or run it. Each change adds its line
+under Unreleased, and `bin/release` gives those lines to the version it makes.
+
+## Unreleased
+
+### Upgrading
+
+- `docker-compose.yaml` opens the app to this computer only. To reach it from
+  other computers, first give it a user of your own in `.env`,
+  `AUTHWALL_SEED=me:a-long-password`, then add `NOTES_LISTEN=0.0.0.0` there.
+  The password of the user `foo`, made by an earlier start, stands in the
+  README: change it.
+
+### Security
+
+- A link made by a stranger can no longer read the notes of whoever opens it.
+
+### Added
+
+- Voice and camera: the microphone and the camera beside 📎 record right into
+  the note being written. Browsers allow both on `https://` and on `localhost`
+  only.
+
+- Each release is an image of its own on Docker Hub, tagged with its version.
+
+### Fixed
+
+- The text of a note that could not be saved stays, in a message with **Try
+  again**; the old text came back in its place.
+
+- YouTube videos play from a note again, and stand clear of the music player.
+
+- A recording with sound and no picture is shown as a sound, not as a video.
+
+- The image starts on a new, empty volume: `/app/data` belongs to the server.
+
+### Dependencies
+
+- Node.js 26.13.1 and yt-dlp 2026.10.26 in the image. Express 5 in the server;
+  Vue 3 on every page, CodeMirror 6 in the editors, pdf.js 6 in the PDF page.
+
+## 1.0.0
+
+The image of 2026/10/10, made from `6b937b7`. What came before it stands in
+the git log.

@@ -1,0 +1,62 @@
+#!/bin/bash
+
+# http://www.gnu.org/software/bash/manual/bash.html#The-Set-Builtin
+# http://redsymbol.net/articles/unofficial-bash-strict-mode
+set -o nounset -o errexit -o pipefail
+
+script=`realpath $0`
+scriptdir=`dirname $script`
+scriptname=`basename $script`
+
+# Starts the image as a new setup does, on an empty volume, and tries each
+# thing the app needs there: a line for each, and the first that fails ends the
+# build.
+
+name=notes-self-check-$$
+
+trap 'docker rm -f -v $name > /dev/null 2>&1 || true' EXIT
+
+function fail
+{
+    echo "✗ $1" >&2
+    docker logs $name 2>&1 | tail -n 30 >&2 || true
+    exit 1
+}
+
+# probe <what it tries> <command in the container>...
+function probe
+{
+    local label=$1 output
+    shift
+    output=$(docker exec $name "$@" 2>&1) || fail "[$label] $output"
+    [ -n "$output" ] || fail "[$label] no answer"
+    echo "[$label] ${output%%$'\n'*}"
+}
+
+docker run -d --name $name -v /app/data -p 127.0.0.1::3000 vbarbarosh/notes > /dev/null
+port=$(docker port $name 3000) || fail "[start] the server stopped"
+url=http://$port
+
+for i in `seq 60`; do
+    if page=$(curl -fsS $url/ 2>&1); then
+        break
+    fi
+    if [ "$(docker inspect -f '{{.State.Running}}' $name)" != true ]; then
+        fail "[start] the server stopped"
+    fi
+    sleep 1
+done
+[[ $page == *'<html'* ]] || fail "[start] no page in 60 seconds: $page"
+echo "[start] the page of notes"
+
+curl -fsS -H 'Content-Type: application/json' -d '{"body":"written by the self-check"}' $url/api/v1/notes > /dev/null || fail "[note] not written"
+[[ $(curl -fsS $url/api/v1/notes) == *'written by the self-check'* ]] || fail "[note] written, and not in the list"
+echo "[note] written and listed"
+
+probe ffmpeg ffmpeg -version
+probe ffprobe ffprobe -version
+probe yt-dlp yt-dlp --version
+probe tor tor --version
+# The packages with a compiled part: one makes thumbnails, one opens terminals.
+probe sharp node -e 'require("sharp")({create: {width: 8, height: 8, channels: 3, background: "red"}}).webp().toBuffer().then(v => console.log(`a picture of ${v.length} bytes`))'
+probe node-pty node -e 'require("node-pty").spawn("echo", ["a terminal"], {}).onData(v => process.stdout.write(v))'

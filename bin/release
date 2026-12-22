@@ -1,0 +1,72 @@
+#!/bin/bash
+
+# http://www.gnu.org/software/bash/manual/bash.html#The-Set-Builtin
+# http://redsymbol.net/articles/unofficial-bash-strict-mode
+set -o nounset -o errexit -o pipefail
+
+script=`realpath $0`
+scriptdir=`dirname $script`
+scriptname=`basename $script`
+
+RED="\e[31m" GREEN="\e[32m" RESET="\e[0m"
+
+EXIT_MESSAGE="${RED}bin/release failed${RESET}"
+
+# http://redsymbol.net/articles/bash-exit-traps/
+trap 'echo -e "$EXIT_MESSAGE"' EXIT
+cd $scriptdir/..
+
+# The whole release: the version goes up, takes the lines under Unreleased in
+# CHANGELOG.md, and is committed, tagged and pushed. Its v* tag starts
+# .github/workflows/release.yml, which tests it and pushes its image.
+
+case "${1-}" in
+major|minor|patch)
+    ;;
+*)
+    echo "usage: $scriptname major|minor|patch" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$(git rev-parse --abbrev-ref HEAD)" != main ]; then
+    echo "error: a release is made on main" >&2
+    exit 1
+fi
+
+# The image does not hold notes/: a working note not committed yet can wait.
+changes=$(git status --porcelain -- . ':!notes')
+if [ -n "$changes" ]; then
+    echo "error: not committed yet:" >&2
+    echo "$changes" >&2
+    exit 1
+fi
+
+if [ -z "$(awk '/^## / {on = $0 == "## Unreleased"; next} on && NF' CHANGELOG.md)" ]; then
+    echo "error: nothing stands under Unreleased in CHANGELOG.md" >&2
+    exit 1
+fi
+
+git fetch origin main
+if [ "$(git rev-list --count HEAD..origin/main)" != 0 ]; then
+    echo "error: origin/main has newer commits; pull them first" >&2
+    exit 1
+fi
+
+npm version $1 --no-git-tag-version
+version=$(node -p "require('./package.json').version")
+sed -i "0,/^## Unreleased\$/s||## Unreleased\n\n## $version, $(date +%Y/%m/%d)|" CHANGELOG.md
+git add package.json package-lock.json CHANGELOG.md
+git commit -m "release: v$version"
+git tag v$version
+
+# Both or none. When nothing went out, the commit and its tag are taken back,
+# and the next try makes this version again.
+if ! git push --atomic origin main refs/tags/v$version; then
+    git tag -d v$version
+    git reset --keep HEAD~1
+    echo "error: nothing was pushed, and v$version is taken back" >&2
+    exit 1
+fi
+
+EXIT_MESSAGE="${GREEN}bin/release succeeded: https://github.com/vbarbarosh/notes/actions pushes the image of v$version${RESET}"

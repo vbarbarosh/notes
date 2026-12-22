@@ -16,8 +16,26 @@ EXIT_MESSAGE="${RED}bin/deploy failed${RESET}"
 trap 'echo -e "$EXIT_MESSAGE"' EXIT
 cd $scriptdir/..
 
-bin/build
+# Pushes the image that bin/build made of a release. The run of a v* tag does
+# it (.github/workflows/release.yml), after its tests.
 
-docker push vbarbarosh/notes
+version=$(node -p "require('./package.json').version")
+revision=$(git rev-parse HEAD)
+
+if [ "$(git rev-parse -q --verify "refs/tags/v$version^{commit}")" != $revision ]; then
+    echo "error: this commit is not the release v$version; bin/release makes one" >&2
+    exit 1
+fi
+
+if [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' vbarbarosh/notes)" != $revision ]; then
+    echo "error: vbarbarosh/notes was built from another commit; run bin/build" >&2
+    exit 1
+fi
+
+# latest is the last: it moves when the version itself is there.
+for tag in $version ${version%%.*} latest; do
+    docker tag vbarbarosh/notes vbarbarosh/notes:$tag
+    docker push vbarbarosh/notes:$tag
+done
 
 EXIT_MESSAGE="${GREEN}bin/deploy succeeded${RESET}"
