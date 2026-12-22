@@ -86,7 +86,8 @@ const app = Vue.createApp({
         return {
             ready: false,
             note: null,
-            editing_notes: new Map(), // uid → {body}, the text being typed
+            // uid → {body, original}, the text being typed, and the one it began with.
+            editing_notes: load_editing_notes(),
             mouseover_note_uid: null,
             mouseover_file_path: null,
             youtube_player: null,
@@ -98,6 +99,14 @@ const app = Vue.createApp({
             seen_terminal_job_uids: [],
             terminal_job: null,
         };
+    },
+    watch: {
+        editing_notes: {
+            deep: true,
+            handler: function () {
+                save_typed(EDITED_BODIES_STORAGE_KEY, edited_bodies(this.editing_notes));
+            },
+        },
     },
     methods: {
         refresh: async function () {
@@ -182,7 +191,7 @@ const app = Vue.createApp({
         // A note that is being edited already keeps what is typed in it.
         edit_note: function ({uid, body}) {
             if (!this.editing_notes.has(uid)) {
-                this.editing_notes.set(uid, {body});
+                this.editing_notes.set(uid, {body, original: body});
             }
         },
         save_note_edit: function ({uid}) {
@@ -203,6 +212,14 @@ const app = Vue.createApp({
                 this.editing_notes.delete(uid);
             }
             this.refresh();
+        },
+        // Brought back from the browser's memory by the Back button, the page is older
+        // than what was typed and saved on the pages after it.
+        pageshow_window: function (event) {
+            if (event.persisted) {
+                this.editing_notes = load_editing_notes();
+                this.refresh();
+            }
         },
         cancel_note_edit: function ({uid}) {
             this.editing_notes.delete(uid);
@@ -261,9 +278,11 @@ const app = Vue.createApp({
         await this.refresh_jobs();
     },
     mounted: function () {
+        window.addEventListener('pageshow', this.pageshow_window);
         this.connect_jobs_events();
     },
     unmounted: function () {
+        window.removeEventListener('pageshow', this.pageshow_window);
         this.disconnect_jobs_events();
     },
 });

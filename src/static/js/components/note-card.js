@@ -364,6 +364,14 @@ app.component('note-card', {
             return `${files.length}${filtered_count} file${files.length === 1 ? '' : 's'} · ${format_bytes(total_size)} total`;
         },
     },
+    created: function () {
+        // An editor that came back with the page may hold what was saved while the
+        // page was being left.
+        const {body, original} = this.editor || {};
+        if (this.editor && (original === undefined) && (body.trim() === this.note.body.trim())) {
+            this.$emit('edit-cancel', this.note);
+        }
+    },
     mounted: function () {
         document.addEventListener('mousedown', this.mousedown_document);
     },

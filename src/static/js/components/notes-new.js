@@ -151,7 +151,7 @@ app.component('notes-new', {
     `,
     data: function () {
         return {
-            new_body: "",
+            new_body: load_typed(NEW_BODY_STORAGE_KEY, ''),
             // The note being written: a note on the server from its first file on.
             draft: notes_new_draft(),
             // Notes already sent, while some of their files are not there yet.
@@ -210,10 +210,14 @@ app.component('notes-new', {
         // Closing the page now would lose what is nowhere else yet.
         is_unsaved: function () {
             const attachments = [...this.sent_drafts, this.draft].flatMap(v => v.attachments);
-            return this.is_recording || attachments.some(v => (v.state !== 'done') && !v.is_on_disk);
+            const is_note_on_its_way = this.sent_drafts.some(v => !v.sent_at);
+            return this.is_recording || is_note_on_its_way || attachments.some(v => (v.state !== 'done') && !v.is_on_disk);
         },
     },
     watch: {
+        new_body: function () {
+            save_typed(NEW_BODY_STORAGE_KEY, this.new_body);
+        },
         is_held: function () {
             this.$emit('hold', this.is_held);
         },
@@ -545,6 +549,18 @@ app.component('notes-new', {
                 this.notify('A folder cannot be attached: open it and drop its files.');
             }
         },
+        // The browser may bring back something else than what the tab keeps: the whole
+        // page from its memory, or, in a tab opened again, an older copy of the field.
+        // That copy is all there is after the browser itself was ended, as phones do.
+        take_kept_body: function () {
+            this.new_body = load_typed(NEW_BODY_STORAGE_KEY, null) ?? this.$refs.textarea.value;
+            this.$refs.textarea.value = this.new_body;
+        },
+        pageshow_window: function (event) {
+            if (event.persisted) {
+                this.take_kept_body();
+            }
+        },
         resetAll: function () {
             this.draft = notes_new_draft();
             this.new_body = "";
@@ -555,6 +571,9 @@ app.component('notes-new', {
         this.notice_timer = null;
     },
     mounted: function () {
+        // The browser fills the field right after this event, and tells nobody.
+        document.addEventListener('DOMContentLoaded', () => setTimeout(this.take_kept_body, 0));
+        window.addEventListener('pageshow', this.pageshow_window);
         window.addEventListener('dragenter', this.dragenter_window);
         window.addEventListener('dragleave', this.dragleave_window);
         window.addEventListener('dragover', this.dragover_window);
@@ -563,6 +582,7 @@ app.component('notes-new', {
     unmounted: function () {
         clearTimeout(this.notice_timer);
         window.removeEventListener('beforeunload', this.beforeunload_window);
+        window.removeEventListener('pageshow', this.pageshow_window);
         window.removeEventListener('dragenter', this.dragenter_window);
         window.removeEventListener('dragleave', this.dragleave_window);
         window.removeEventListener('dragover', this.dragover_window);

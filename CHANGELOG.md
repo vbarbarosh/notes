@@ -54,6 +54,12 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - Edit on another note leaves the first one open, with what you typed there; it
   was dropped. Edit pressed twice on one note keeps the text too.
 
+- What you are typing, into a note or a new one, is there again after a reload,
+  and in a tab closed and opened again.
+
+- After the Back button the list shows what you saved on the note's own page; it
+  showed the text from before.
+
 - YouTube videos play from a note again, and stand clear of the music player.
 
 - A recording with sound and no picture is shown as a sound, not as a video.

@@ -618,6 +618,8 @@ function array_index(items, fn)
 
 const TAG_FILTER_STORAGE_KEY = 'notes.selected_tags';
 const TAG_EXCLUDE_STORAGE_KEY = 'notes.excluded_tags';
+const NEW_BODY_STORAGE_KEY = 'notes.new_body';
+const EDITED_BODIES_STORAGE_KEY = 'notes.edited_bodies';
 const TAG_PATTERN = /#[A-Za-z0-9][A-Za-z0-9_-]*/g;
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
 
@@ -691,6 +693,47 @@ function load_tag_list(key)
     catch {
         return [];
     }
+}
+
+// What is typed is kept in its tab till the server has it: through a reload, a
+// link to another page, a tab closed and opened again. Other tabs do not see it:
+// they may be editing the same note.
+function load_typed(key, otherwise)
+{
+    return JSON.parse(sessionStorage.getItem(key)) ?? otherwise;
+}
+
+function save_typed(key, value)
+{
+    try {
+        sessionStorage.setItem(key, JSON.stringify(value));
+    }
+    catch (error) {
+        console.error(error); // longer than the browser takes: it is on the page alone
+    }
+}
+
+// uid → {body}, the editors that were open with something typed in them.
+function load_editing_notes()
+{
+    const out = new Map();
+    for (const [uid, body] of Object.entries(load_typed(EDITED_BODIES_STORAGE_KEY, {}))) {
+        out.set(uid, {body});
+    }
+    return out;
+}
+
+// uid → body. An editor in which nothing was typed has nothing to keep, unless its
+// text is one that could not be saved.
+function edited_bodies(editing_notes)
+{
+    const out = {};
+    for (const [uid, {body, original, failure_key}] of editing_notes) {
+        if (failure_key || (body !== original)) {
+            out[uid] = body;
+        }
+    }
+    return out;
 }
 
 const LINKS_ONLY_STORAGE_KEY = 'notes.links_only';

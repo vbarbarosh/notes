@@ -256,7 +256,9 @@ const app = Vue.createApp({
         return {
             new_body: '',
             active_note: null,
-            editing_notes: new Map(), // uid → {body, failure_key}, the texts being typed
+            // uid → {body, original, failure_key}, the texts being typed. `original` is
+            // the text of the note when its editor was opened.
+            editing_notes: load_editing_notes(),
             mouseover_note_uid: null,
             mouseover_file_path: null,
             notes: [],
@@ -338,6 +340,11 @@ const app = Vue.createApp({
             }
             return new Set([note.uid, ...note.links.map(v => v.uid), ...note.backlinks.map(v => v.uid)]);
         },
+        // uid → body, what the server does not have yet: being typed, or on its way.
+        unsaved_bodies: function () {
+            const on_their_way = this.notes.filter(v => v.pending_update_revision).map(v => [v.uid, v.body]);
+            return {...Object.fromEntries(on_their_way), ...edited_bodies(this.editing_notes)};
+        },
         filtered_notes: function () {
             const query = this.note_query.trim().toLowerCase();
             const link_focus_uids = this.link_focus_uids;
@@ -412,6 +419,9 @@ const app = Vue.createApp({
         },
     },
     watch: {
+        unsaved_bodies: function () {
+            save_typed(EDITED_BODIES_STORAGE_KEY, this.unsaved_bodies);
+        },
         selected_tags: {
             deep: true,
             handler: function () {
@@ -786,7 +796,7 @@ const app = Vue.createApp({
         // A note that is being edited already keeps what is typed in it.
         edit_note: function ({uid, body}) {
             if (!this.editing_notes.has(uid)) {
-                this.editing_notes.set(uid, {body});
+                this.editing_notes.set(uid, {body, original: body});
             }
         },
         // Replaces the note with what `fn` makes of it.
@@ -870,6 +880,14 @@ const app = Vue.createApp({
             if (editor?.failure_key && (editor.body === body)) {
                 scroll_anchor_hold();
                 this.editing_notes.delete(uid);
+            }
+        },
+        // Brought back from the browser's memory by the Back button, the page is older
+        // than what was typed and saved on the pages after it.
+        pageshow_window: function (event) {
+            if (event.persisted) {
+                this.editing_notes = load_editing_notes();
+                this.refresh();
             }
         },
         cancel_note_edit: function ({uid}) {
@@ -1014,10 +1032,12 @@ const app = Vue.createApp({
     },
     mounted: function () {
         document.addEventListener('click', this.close_tag_picker_on_outside_click);
+        window.addEventListener('pageshow', this.pageshow_window);
         this.connect_jobs_events();
     },
     unmounted: function () {
         document.removeEventListener('click', this.close_tag_picker_on_outside_click);
+        window.removeEventListener('pageshow', this.pageshow_window);
         this.disconnect_jobs_events();
     },
 });

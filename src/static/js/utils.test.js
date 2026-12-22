@@ -47,6 +47,18 @@ describe('note_label', function () {
     });
 });
 
+describe('edited_bodies', function () {
+    it('gives what was typed and what could not be saved, and nothing else', function () {
+        const editing_notes = new Map([
+            ['typed', {body: 'old and new', original: 'old'}],
+            ['only opened', {body: 'old', original: 'old'}],
+            ['not saved', {body: 'new', original: 'new', failure_key: 'save'}],
+            ['back after a reload', {body: 'new'}],
+        ]);
+        assert.deepEqual(page.edited_bodies(editing_notes), {'typed': 'old and new', 'not saved': 'new', 'back after a reload': 'new'});
+    });
+});
+
 describe('scroll_anchor_hold', function () {
     it('keeps the text being typed where it was', function () {
         const field = make_elem(400, 480);
