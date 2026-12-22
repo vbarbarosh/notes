@@ -27,14 +27,11 @@ app.component('note-recorder', {
             <div v-if="(state !== 'idle')" class="notes-new-fold">
                 <div>
                     <div class="note-recorder">
-                        <div v-if="(state === 'failed')" class="note-recorder-bar failed" role="alert">
-                            <i class="ti ti-alert-triangle" aria-hidden="true" />
-                            <div class="note-recorder-text">{{ failure }}</div>
-                            <div class="note-recorder-buttons">
-                                <button v-on:click="click_try_again" class="note-recorder-button" type="button">Try again</button>
-                                <button v-on:click="click_close" class="note-recorder-button" type="button">Close</button>
-                            </div>
-                        </div>
+                        <note-recorder-failure
+                            v-if="(state === 'failed')"
+                            v-on:try-again="click_try_again"
+                            v-on:close="click_close"
+                            v-bind:text="failure" />
                         <div v-else-if="(state === 'opening')" class="note-recorder-bar" role="status">
                             <span class="note-recorder-dot" />
                             <div class="note-recorder-text">{{ opening_text }}</div>

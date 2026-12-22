@@ -23,6 +23,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   the note being written. Browsers allow both on `https://` and on `localhost`
   only.
 
+- Screencasts: the screen button beside 📎 records a tab, a window or the whole
+  screen with your voice, and you draw on the picture while it records.
+
 - Each release is an image of its own on Docker Hub, tagged with its version.
 
 ### Fixed

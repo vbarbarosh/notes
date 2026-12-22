@@ -4,6 +4,7 @@
 
 const NOTES_NEW_UNDO_MS = 10000;
 const NOTES_NEW_SESSION_CHECK_MS = 5000;
+const NOTES_NEW_TITLE_BY_KIND = {audio: 'Record a voice', video: 'Record a video', screen: 'Record the screen'};
 
 let notes_new_attachment_uid_seq = 0;
 
@@ -20,7 +21,7 @@ app.component('notes-new', {
                 v-on:paste="paste"
                 ref="textarea"
                 class="notes-new-bar-input" />
-            <div v-if="(can_record_audio || can_record_video)" class="notes-new-bar-record">
+            <div v-if="(can_record_audio || can_record_video || can_record_screen)" class="notes-new-bar-record">
                 <button
                     v-if="can_record_audio"
                     v-on:click="click_icon_microphone"
@@ -37,6 +38,14 @@ app.component('notes-new', {
                     v-bind:aria-pressed="is_device_on('video')"
                     type="button"
                 ><i v-bind:class="['ti', (is_recording_of('video') ? 'ti-player-stop' : 'ti-video')]" aria-hidden="true" /></button>
+                <button
+                    v-if="can_record_screen"
+                    v-on:click="click_icon_screen_share"
+                    v-bind:class="['notes-new-bar-device', device_class('screen')]"
+                    v-bind:title="device_title('screen')"
+                    v-bind:aria-pressed="is_device_on('screen')"
+                    type="button"
+                ><i v-bind:class="['ti', (is_recording_of('screen') ? 'ti-player-stop' : 'ti-screen-share')]" aria-hidden="true" /></button>
             </div>
             <button
                 class="notes-new-bar-attach"
@@ -67,6 +76,12 @@ app.component('notes-new', {
                 v-on:discarded="discarded"
                 v-on:interrupted="interrupted"
                 ref="recorder" />
+            <screen-recorder
+                v-on:change="change_recorder"
+                v-on:recorded="recorded"
+                v-on:discarded="discarded"
+                v-on:interrupted="interrupted"
+                ref="screen_recorder" />
 
             <transition name="notes-new-fold">
                 <div v-if="notice" class="notes-new-fold" role="status">
@@ -156,6 +171,9 @@ app.component('notes-new', {
         },
         can_record_video: function () {
             return notes_new_can_record('video');
+        },
+        can_record_screen: function () {
+            return can_capture_screen();
         },
         is_recording: function () {
             return ['recording', 'paused', 'finishing'].includes(this.recorder.state);
@@ -281,7 +299,7 @@ app.component('notes-new', {
         submit: async function () {
             // A recording that still runs belongs to the note being sent.
             if (this.is_recording) {
-                this.$refs.recorder.finish('send');
+                this.recorder_of(this.recorder.kind).finish('send');
                 return;
             }
             if (!this.canSubmit) {
@@ -355,7 +373,23 @@ app.component('notes-new', {
             this.notice.recording = recording;
             this.notice_timer = setTimeout(this.click_notice_close, NOTES_NEW_UNDO_MS);
         },
+        recorder_of: function (kind) {
+            return (kind === 'screen') ? this.$refs.screen_recorder : this.$refs.recorder;
+        },
+        // One recording at a time: the button of one recorder ends what runs in
+        // the other, and keeps it.
+        press_device: async function (kind) {
+            const other = this.recorder_of((kind === 'screen') ? 'video' : 'screen');
+            await other.finish('keep');
+            // Why nothing was kept is not told beside a new recording.
+            other.close();
+            await this.recorder_of(kind).press(kind);
+        },
         change_recorder: function (recorder) {
+            // The recorder that ended may tell so after the next one has begun.
+            if ((recorder.state === 'idle') && (recorder.kind !== this.recorder.kind)) {
+                return;
+            }
             this.recorder = recorder;
             if (recorder.state === 'opening') {
                 this.click_notice_close();
@@ -385,7 +419,7 @@ app.component('notes-new', {
             }
             await this.$nextTick();
             const active = document.activeElement;
-            if (!active || (active === document.body) || active.closest('.note-recorder, .notes-new-bar-record')) {
+            if (!active || (active === document.body) || active.closest('.note-recorder, .notes-new-bar-record, .screen-stage')) {
                 this.$refs.textarea.focus({preventScroll: true});
             }
         },
@@ -402,20 +436,23 @@ app.component('notes-new', {
             if (this.is_recording_of(kind)) {
                 return 'Stop recording';
             }
-            if (kind === 'audio') {
-                return this.is_device_on(kind) ? 'Cancel' : 'Record a voice';
+            if (this.is_device_on(kind)) {
+                return (kind === 'video') ? 'Close the camera' : 'Cancel';
             }
-            return this.is_device_on(kind) ? 'Close the camera' : 'Record a video';
+            return NOTES_NEW_TITLE_BY_KIND[kind];
         },
         // The rows scroll once there are many: a new one is never left out of sight.
         after_enter_row: function (element) {
             element.scrollIntoView({block: 'nearest', behavior: 'smooth'});
         },
         click_icon_microphone: function () {
-            this.$refs.recorder.press('audio');
+            this.press_device('audio');
         },
         click_icon_video: function () {
-            this.$refs.recorder.press('video');
+            this.press_device('video');
+        },
+        click_icon_screen_share: function () {
+            this.press_device('screen');
         },
         click_undo: function () {
             const {file, kind, seconds} = this.notice.recording;

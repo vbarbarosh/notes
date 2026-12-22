@@ -69,17 +69,28 @@ caption is added at the end of the note; a reel without a caption gives its
 title instead, without the view and reaction counters. The job uses yt-dlp with
 the same proxy, cookie and config settings as the YouTube jobs.
 
-## Voice and camera
+## Voice, camera and screen
 
-The microphone and the camera beside 📎 record right into the note being
-written. The microphone starts at once; the camera shows its picture first and
-starts with **Record**. **Stop** keeps the recording beside the text, where it
-can be played before the note is sent; **Send** stops and sends in one press.
-The recordings are ordinary attachments, `voice-<time>.m4a` and
-`camera-<time>.mp4` where the browser writes MP4.
+The microphone, the camera and the screen beside 📎 record right into the note
+being written. The microphone starts at once; the camera shows its picture
+first and starts with **Record**; the screen starts once a tab, a window or a
+whole screen is chosen in the browser's own picker. **Stop** keeps the recording
+beside the text, where it can be played before the note is sent; **Send** stops
+and sends in one press. The recordings are ordinary attachments,
+`voice-<time>.m4a`, `camera-<time>.mp4` and `screen-<time>.mp4` where the
+browser writes MP4.
+
+A shared tab or window shows live over the notes, to draw on with a pen, an
+arrow or a box: a mark is in the video from the moment it is drawn. **Float**
+keeps the picture and its tools in a small window above all others, so one can
+draw while working in the recorded window; browsers without such a window show
+no button for it. A whole screen is not shown live, it would film itself:
+**Draw** freezes it, in the video too, and takes the marks until **Done**. The
+microphone records along and can be muted; a shared tab adds its own sound.
 
 A recording that could not be uploaded stays on the page with **Try again** and
 **Save to disk**, until it is saved or the page is closed.
 
 Browsers open these devices only on `https://` or on `localhost`: anywhere else
-the two buttons are not shown.
+the buttons are not shown. A browser that shares no screen, as on most phones,
+shows no button for it.
