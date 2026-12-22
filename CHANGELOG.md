@@ -26,6 +26,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The terminal is off by default, and a note's menu does not offer it then. It
   is a shell for whoever signs in, and reads the notes of every user.
 
+### Fixed
+
+- Of several files with one name uploaded at once, such as pasted pictures, all
+  are kept; some replaced others.
+
 ## 1.1.0, 2026/12/22
 
 ### Upgrading

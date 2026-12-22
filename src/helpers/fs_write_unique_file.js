@@ -1,7 +1,6 @@
-const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
+const fs_move_excl = require('./fs_move_excl');
 const fs_path_safe_resolve = require('./fs_path_safe_resolve');
-const fs_rename = require('@vbarbarosh/node-helpers/src/fs_rename');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const path = require('path');
 
@@ -25,22 +24,18 @@ async function fs_write_unique_file(root, file)
 // }
 async function fs_write_unique_file_disk(root, relative, uploaded_file)
 {
-    const file_path = fs_path_safe_resolve(root, relative);
-    const parsed = path.parse(file_path);
-
-    await fs_mkdirp(parsed.dir);
-
-    for (let i = 0; ; ++i) {
-        const candidate = path.join(parsed.dir, unique_basename(parsed, i));
-        if (await fs_exists(candidate)) {
-            continue;
-        }
-        await fs_rename(uploaded_file, candidate);
-        return candidate;
-    }
+    return with_unique_path(root, relative, v => fs_move_excl(uploaded_file, v));
 }
 
 async function fs_write_unique_file_buf(root, relative, buffer)
+{
+    return with_unique_path(root, relative, v => fs_write(v, buffer, {flag: 'wx'}));
+}
+
+// Tries one name after another until `write`, which fails on a taken name,
+// succeeds. Asking first whether a name is free would let two uploads of the
+// same name both find it free, and the second would replace the first.
+async function with_unique_path(root, relative, write)
 {
     const file_path = fs_path_safe_resolve(root, relative);
     const parsed = path.parse(file_path);
@@ -49,9 +44,8 @@ async function fs_write_unique_file_buf(root, relative, buffer)
 
     for (let i = 0; ; ++i) {
         const candidate = path.join(parsed.dir, unique_basename(parsed, i));
-
         try {
-            await fs_write(candidate, buffer, {flag: 'wx'});
+            await write(candidate);
             return candidate;
         }
         catch (error) {

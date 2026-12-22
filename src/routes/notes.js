@@ -6,6 +6,7 @@ const file_meta_cache = require('../helpers/file_meta_cache');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_lstat = require('@vbarbarosh/node-helpers/src/fs_lstat');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
+const fs_move_excl = require('../helpers/fs_move_excl');
 const fs_path_dirname = require('@vbarbarosh/node-helpers/src/fs_path_dirname');
 const fs_path_resolve = require('@vbarbarosh/node-helpers/src/fs_path_resolve');
 const fs_path_safe_relative = require('../helpers/fs_path_safe_relative');
@@ -257,18 +258,23 @@ async function notes_file_move(req, res)
         res.send(await note_file_item({user_dir: req.user_dir, note_uid: source.note_uid, path: source.path}));
         return;
     }
-    if (await fs_exists(destination_file)) {
-        res.status(409).send('Destination already exists');
-        return;
+
+    await fs_mkdirp(fs_path_dirname(destination_file));
+    try {
+        await fs_move_excl(source.file_path, destination_file);
+    }
+    catch (error) {
+        if (error.code === 'EEXIST') {
+            res.status(409).send('Destination already exists');
+            return;
+        }
+        throw error;
     }
 
     const meta_root = `${req.user_dir}/notes.meta`;
     const thumbnails_root = `${req.user_dir}/thumbnails`;
     await file_meta_cache.remove_file_meta_cache(meta_root, `${source.note_uid}/files/${source.path}`, thumbnails_root);
     await file_meta_cache.remove_file_meta_cache(meta_root, `${source.note_uid}/files/${destination_path}`, thumbnails_root);
-
-    await fs_mkdirp(fs_path_dirname(destination_file));
-    await fs_rename(source.file_path, destination_file);
     await fs_prune_empty_dirs(source.files_root, fs_path_dirname(source.file_path));
     await cache_api_notes_invalidate(req, source.note_uid);
 

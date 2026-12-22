@@ -67,6 +67,19 @@ describe('fs_write_unique_file', function () {
             'image_3.png',
         ]);
     });
+
+    it('keeps every one of many parallel uploads of one name', async function () {
+        const texts = Array.from({length: 24}, (_, i) => `upload ${i}`);
+        const files = await Promise.all(texts.map(async function (text, i) {
+            const uploaded_file = path.join(root, `upload-${i}`);
+            await fs.writeFile(uploaded_file, text);
+            return fs_write_unique_file(path.join(root, 'files'), {originalname: 'image.png', path: uploaded_file});
+        }));
+
+        const stored = await Promise.all(files.map(v => fs.readFile(v, 'utf8')));
+        assert.deepEqual(stored, texts);
+        assert.deepEqual(await fs.readdir(root), ['files']);
+    });
 });
 
 function file(originalname, contents)
