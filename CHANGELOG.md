@@ -52,6 +52,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - A stray file among the notes no longer empties the page, nor does a file whose
   name has a backslash: the notes are listed without what cannot be read.
 
+- Highlights, notes and bookmarks of a PDF are kept: when they did not load, when
+  the PDF is open in two tabs, when you mark two places quickly or close the page
+  right after, and in a note whose folder has a name. A file of them that is
+  damaged is put aside, not written over.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

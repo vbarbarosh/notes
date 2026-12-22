@@ -10,6 +10,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
+<script src="/js/in-turn.js"></script>
+<script src="/js/pdf-bookmarks.js"></script>
 <style>
   :root {
     color-scheme: light;
@@ -1050,6 +1052,7 @@
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.18em;
+    overflow-wrap: anywhere;
     border: 1px solid var(--ink);
     box-shadow: 3px 3px 0 var(--accent);
     z-index: 200;
@@ -1379,6 +1382,9 @@
 
     canvasArea.querySelectorAll('.page-wrap').forEach(el => el.remove());
     pageRefs = [];
+    // Till this PDF is open there is none: a zoom would lay out the pages of the
+    // one before, and what is marked on them would be saved as this one's.
+    currentPdf = null;
 
     const dotIdx = file.name.lastIndexOf('.');
     const baseName = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
@@ -1629,27 +1635,35 @@
 
       // Draw any highlights that belong to this page
       const file = files.find(f => f.id === activeId);
-      if (file) {
-        let thumbsAdded = false;
-        file.bookmarks.forEach(bm => {
-          if (bm.rects[ref.pageNum]) {
-            // Avoid duplicates: clear & redraw this page's highlights
-            ref.hlLayer.querySelectorAll(`.hl-rect[data-bm-id="${bm.id}"]`).forEach(el => el.remove());
-            drawHighlightOnPage(bm, ref);
-            // Regenerate thumb if missing (e.g. just loaded from server)
-            if (bm.kind === 'rect' && !bm.thumb && bm.page === ref.pageNum) {
-              const rel = bm.rects[ref.pageNum][0];
-              if (rel) { updateRectThumb(bm, ref, rel); thumbsAdded = true; }
-            }
-          }
-        });
-        if (thumbsAdded) renderBookmarks();
+      if (file && drawPageHighlights(file, ref)) {
+        renderBookmarks();
       }
     } catch (e) {
       console.warn('Render failed for page', ref.pageNum, e);
     } finally {
       ref.rendering = false;
     }
+  }
+
+  // Returns whether a region got its thumbnail back.
+  function drawPageHighlights(file, ref)
+  {
+    let thumbsAdded = false;
+    for (const bm of file.bookmarks.filter(v => v.rects[ref.pageNum])) {
+      // Avoid duplicates: clear & redraw this page's highlights
+      const drawn = Array.from(ref.hlLayer.querySelectorAll(`.hl-rect[data-bm-id="${bm.id}"]`));
+      if (drawn.some(v => v.contains(document.activeElement))) {
+        continue; // a note being typed
+      }
+      drawn.forEach(v => v.remove());
+      drawHighlightOnPage(bm, ref);
+      // Regenerate thumb if missing (e.g. just loaded from server)
+      if (bm.kind === 'rect' && !bm.thumb && bm.page === ref.pageNum) {
+        updateRectThumb(bm, ref, bm.rects[ref.pageNum][0]);
+        thumbsAdded = true;
+      }
+    }
+    return thumbsAdded;
   }
 
   function showPlaceholder(title = 'Select a document', text = 'Drop or pick a file to begin') {
@@ -2626,7 +2640,7 @@
       if (done) return; done = true;
       const t = ta.value.trim();
       if (!t) { removePin(); }
-      else { bm.text = t; redrawPin(); }
+      else { bm.text = t; keepBookmark(file, bm); redrawPin(); }
       if (window.__pdfvault_bookmarksChanged) window.__pdfvault_bookmarksChanged();
       close();
     }
@@ -2813,6 +2827,14 @@
     }
   }
 
+  // A text written here stays, also when another tab removed its bookmark meanwhile.
+  function keepBookmark(file, bm)
+  {
+    if (!file.bookmarks.includes(bm)) {
+      file.bookmarks.unshift(bm);
+    }
+  }
+
   // Find the note's DOM element (within whichever page-wrap renders it)
   // and convert it into an editable input. On commit (Enter / blur), the
   // note's text is updated and persisted. Esc cancels without changes.
@@ -2850,6 +2872,7 @@
         return;
       }
       bm.text = newText;
+      keepBookmark(file, bm);
       noteEl.remove();
       drawHighlightOnPage(bm, ref);
       renderBookmarks();
@@ -3584,23 +3607,19 @@
     }
 
     // Load PDFs + their bookmarks (in parallel)
-    await Promise.all(pdfFiles.map(async f => {
-      const id = `note-${noteUid}-${f.path}`;
-      const name = f.path.split('/').pop() || f.path;
-      const hasBookmarksFile = existingPaths.has(bookmarksPathFor(f.path));
-      const { bookmarks, view } = hasBookmarksFile
-        ? await fetchBookmarks(noteUid, f.path)
-        : { bookmarks: [], view: null };
-      files.push({
-        id,
-        name,
-        size: f.size || 0,
-        url: f.url,
-        bookmarks,
-        savedView: view,
-        source: { kind: 'note', noteUid, path: f.path }
-      });
+    const noteFiles = pdfFiles.map(f => ({
+      id: `note-${noteUid}-${f.path}`,
+      name: f.path.split('/').pop() || f.path,
+      size: f.size || 0,
+      url: f.url,
+      bookmarks: [],
+      // The bookmarks as the note was last known to hold them, null till they are read.
+      synced: existingPaths.has(bookmarksPathFor(f.path)) ? null : new Map(),
+      savedView: null,
+      source: { kind: 'note', noteUid, path: f.path }
     }));
+    await Promise.all(noteFiles.filter(v => !v.synced).map(loadBookmarks));
+    files.push(...noteFiles);
 
     // Look up last-opened PDF for this note (if a session file exists)
     let lastPdfId = null;
@@ -3636,9 +3655,8 @@
   }
 
   async function fetchSession(noteUid) {
-    const url = `/r/${encodeURIComponent(noteUid)}/files/${sessionPathFor().split('/').map(encodeURIComponent).join('/')}`;
     try {
-      const res = await app_fetch(url);
+      const res = await app_fetch(noteFileUrl(noteUid, sessionPathFor()));
       if (!res.ok) return null;
       return await res.json();
     } catch (e) {
@@ -3662,19 +3680,111 @@
     }
   }
 
-  async function fetchBookmarks(noteUid, pdfPath) {
-    const url = `/r/${encodeURIComponent(noteUid)}/files/${bookmarksPathFor(pdfPath).split('/').map(encodeURIComponent).join('/')}`;
-    const empty = { bookmarks: [], view: null };
-    try {
-      const res = await app_fetch(url);
-      if (!res.ok) return empty; // 404 = no saved data yet
-      const data = await res.json();
-      if (!data || !Array.isArray(data.bookmarks)) return empty;
-      return {bookmarks: data.bookmarks.map(makeBookmark).filter(Boolean), view: makeView(data.view)};
-    } catch (e) {
-      console.warn('Could not fetch bookmarks for', pdfPath, e);
-      return empty;
+  // The API takes the uid of a note also when its folder has a name after it, /r/ does not.
+  function noteFileUrl(noteUid, path)
+  {
+    return `/api/v1/notes/${encodeURIComponent(noteUid)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
+  }
+
+  function bookmarksUrlFor(file)
+  {
+    return noteFileUrl(file.source.noteUid, bookmarksPathFor(file.source.path));
+  }
+
+  // What the note holds for a PDF: {bookmarks, view}, `isMissing` when it holds
+  // nothing yet, `isBroken` when that is no list of bookmarks. Throws when it
+  // cannot be known: a file that was not read is never taken for an empty one.
+  async function fetchBookmarks(file)
+  {
+    const res = await app_fetch(bookmarksUrlFor(file), {cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)});
+    if (res.status === 404) {
+      return {bookmarks: [], view: null, isMissing: true};
     }
+    if (!res.ok) {
+      throw new Error(`Bookmarks fetch failed: ${res.status}`);
+    }
+    const text = await res.text();
+    if (!text.trim()) {
+      return {bookmarks: [], view: null, isMissing: true};
+    }
+    try {
+      const data = JSON.parse(text);
+      return {bookmarks: data.bookmarks.map(makeBookmark).filter(Boolean), view: makeView(data.view)};
+    }
+    catch (error) {
+      console.warn('Bookmarks file is damaged:', file.source.path, error);
+      return {bookmarks: [], view: null, isBroken: true};
+    }
+  }
+
+  // Asked for again till they come. Meanwhile nothing is saved over them: a save
+  // reads the file first.
+  async function loadBookmarks(file)
+  {
+    try {
+      const stored = await inTurnOf(file, () => syncBookmarks(file));
+      file.savedView ||= stored.view;
+      if (stored.isBroken) {
+        showToast(`The bookmarks of ${file.name} are damaged and cannot be shown`, {stay: true});
+      }
+      else if (unread.delete(file) && !unread.size) {
+        showToast('Bookmarks loaded');
+      }
+    }
+    catch (error) {
+      console.warn('Could not fetch bookmarks for', file.source.path, error);
+      unread.add(file);
+      showToast(error.is_signed_out ? 'Bookmarks not loaded: you are signed out. Sign in in another tab, then they load by themselves' : `The bookmarks of ${file.name} did not load, trying again`, {stay: true});
+      setTimeout(loadBookmarks, SAVE_RETRY_MS, file);
+    }
+  }
+
+  // Brings in what the note holds now, shows it and returns it. A file that is
+  // gone or damaged removes nothing here.
+  async function syncBookmarks(file)
+  {
+    const stored = await fetchBookmarks(file);
+    if (stored.isMissing || stored.isBroken) {
+      file.synced = stored.isMissing ? new Map() : null;
+      return stored;
+    }
+    const {bookmarks, is_changed} = pdf_bookmarks_merge(file.bookmarks, stored.bookmarks, file.synced || new Map());
+    file.bookmarks = bookmarks;
+    file.synced = pdf_bookmarks_index_by_id(stored.bookmarks);
+    if (is_changed) {
+      showSyncedBookmarks(file);
+    }
+    return stored;
+  }
+
+  function showSyncedBookmarks(file)
+  {
+    renderCollection();
+    if (file.id !== activeId) {
+      return;
+    }
+    for (const ref of pageRefs.filter(v => v.rendered)) {
+      Array.from(ref.hlLayer.children).filter(v => !v.contains(document.activeElement)).forEach(v => v.remove());
+      drawPageHighlights(file, ref);
+    }
+    renderBookmarks();
+  }
+
+  // A file that cannot be understood is kept under another name before a new one
+  // is written in its place.
+  async function putAsideBookmarks(file)
+  {
+    const path = `apps/pdf/${file.source.path}.bookmarks.broken-${Date.now()}.json`;
+    const res = await app_fetch(bookmarksUrlFor(file), {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path}),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    if (!res.ok) {
+      throw new Error(`Damaged bookmarks file could not be put aside: ${res.status}`);
+    }
+    showToast(`The damaged bookmarks of ${file.name} are kept in ${path}`, {stay: true});
   }
 
   // The file is a note's file like any other: anything may be in it. Page,
@@ -3694,7 +3804,8 @@
     // Drawings: multi-stroke format; legacy single-stroke `points`
     // bookmarks are wrapped into a one-stroke drawing.
     const strokes = raw.strokes || (raw.points ? [raw.points] : null);
-    const createdAt = new Date(raw.createdAt || Date.now());
+    // One that is missing stays so: a file read twice must give the same bookmarks.
+    const createdAt = new Date(raw.createdAt || NaN);
     return {
       id: String(raw.id || `no-id-${index}`).replace(/[^\w.-]/g, '_'),
       kind: String(raw.kind || 'text'),
@@ -3703,7 +3814,7 @@
       text: String(raw.text || ''),
       strokes: Array.isArray(strokes) ? strokes.filter(Array.isArray).map(v => v.filter(isPoint)) : undefined,
       thumb: null,
-      createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt
+      createdAt: Number.isNaN(createdAt.getTime()) ? null : createdAt
     };
   }
 
@@ -3747,77 +3858,123 @@
     return { page: topRef.pageNum, offset, scale: currentScale };
   }
 
-  async function saveBookmarks(file) {
-    if (!file || !file.source || file.source.kind !== 'note') return;
-    const { noteUid, path } = file.source;
+  // Empty notes and pins are never kept (e.g. if the user switched PDFs mid-edit
+  // and the editor never committed).
+  function keptBookmarks(file)
+  {
+    return file.bookmarks.filter(v => ((v.kind !== 'note') && (v.kind !== 'pin')) || (v.text || '').trim());
+  }
 
+  function bookmarksBlob(file)
+  {
     // savedView is kept fresh by captureCurrentView() on every mutation,
     // so we just read it here. Falls back to a sane default if never set.
     const view = file.savedView || { page: 1, offset: 0, scale: currentScale };
-    const payload = {
-      version: 1,
-      view,
-      bookmarks: file.bookmarks
-        // Safety net: empty notes/pins are never persisted (e.g. if the
-        // user switched PDFs mid-edit and the editor never committed).
-        .filter(bm => !((bm.kind === 'note' || bm.kind === 'pin') && !(bm.text || '').trim()))
-        .map(bm => ({
-          id: bm.id,
-          kind: bm.kind || 'text',
-          page: bm.page,
-          rects: bm.rects,
-          text: bm.text || '',
-          ...(bm.strokes ? { strokes: bm.strokes } : {}),
-          createdAt: bm.createdAt
-        }))
-    };
+    const payload = {version: 1, view, bookmarks: keptBookmarks(file).map(pdf_bookmark_plain)};
+    return new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
+  }
 
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const fd = new FormData();
-    // The originalname carries the path; multer's preservePath keeps the folders.
-    fd.append('file', blob, bookmarksPathFor(path));
-
-    try {
-      const res = await app_fetch(`/api/v1/notes/${encodeURIComponent(noteUid)}/files?overwrite=1`, {
-        method: 'POST',
-        body: fd
-      });
-      if (!res.ok) {
-        throw new Error(`Bookmark save failed: ${res.status}`);
-      }
-    } catch (e) {
-      console.warn('Bookmark save error:', e);
-      unsaved.add(file);
-      showToast(e.is_signed_out ? 'Not saved: you are signed out. Sign in in another tab, then it is saved by itself' : 'Not saved, trying again', {stay: true});
-      if (!saveTimers.has(file)) {
-        scheduleSave(file, SAVE_RETRY_MS);
-      }
-      return;
+  async function putBookmarks(file, blob, options)
+  {
+    const form = new FormData();
+    form.append('file', blob, 'bookmarks.json');
+    const res = await app_fetch(bookmarksUrlFor(file), {method: 'PUT', body: form, ...options});
+    if (!res.ok) {
+      throw new Error(`Bookmark save failed: ${res.status}`);
     }
-    if (unsaved.delete(file) && !unsaved.size) {
-      showToast('Saved');
+  }
+
+  // Adds what changed here to what the note holds now.
+  async function saveBookmarks(file)
+  {
+    const stored = await syncBookmarks(file);
+    if (stored.isBroken) {
+      await putAsideBookmarks(file);
+    }
+    const synced = pdf_bookmarks_index_by_id(keptBookmarks(file));
+    await putBookmarks(file, bookmarksBlob(file), {signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)});
+    file.synced = synced;
+    channel.postMessage(file.id);
+  }
+
+  // A mark made, changed or removed here which the note does not have yet.
+  function hasUnsavedMarks(file)
+  {
+    const own = pdf_bookmarks_index_by_id(keptBookmarks(file));
+    const synced = file.synced || new Map();
+    return (own.size !== synced.size) || Array.from(own.keys()).some(v => synced.get(v) !== own.get(v));
+  }
+
+  // Between the reading of a file and its writing nothing else may write it.
+  function inTurnOf(file, fn)
+  {
+    return in_turn(`pdfvault:${file.id}`, fn);
+  }
+
+  // Tells the other tabs that a file was saved: they show what changed in it.
+  const channel = new BroadcastChannel('pdfvault');
+  channel.addEventListener('message', event => refreshBookmarks(event.data));
+
+  // Another device tells nothing: what was marked there comes in when one comes
+  // back to this page.
+  window.addEventListener('focus', () => refreshBookmarks(activeId));
+
+  function refreshBookmarks(fileId)
+  {
+    const file = files.find(v => v.id === fileId);
+    // One of the computer has none in a note, and a save reads them by itself.
+    if (file?.source?.kind === 'note' && !saveTimers.has(file)) {
+      inTurnOf(file, () => syncBookmarks(file)).catch(e => console.warn('Could not refresh bookmarks for', file.source.path, e));
     }
   }
 
   // Debounced save per file. One that failed is tried again till it goes through,
   // for a file taken off the list too: its marks belong to the note.
   const SAVE_RETRY_MS = 5000;
-  const saveTimers = new Map(); // file → the timer of its save
+  const REQUEST_TIMEOUT_MS = 30000; // one without an answer would hold up all after it
+  const KEEPALIVE_MAX_BYTES = 60000; // browsers send 64 KB at most for a page that is gone
+  const saveTimers = new Map(); // file → the timer of its save, from the change till the save begins
+  const saving = new Set(); // files whose save waits for its turn or is on its way
   const unsaved = new Set(); // files whose last save failed
+  const unread = new Set(); // files whose bookmarks did not load yet
   function scheduleSave(file, ms = 600) {
+    if (file.source?.kind !== 'note') {
+      return;
+    }
     clearTimeout(saveTimers.get(file));
     saveTimers.set(file, setTimeout(flushSave, ms, file));
   }
 
   // Force any pending save for a file to fire NOW (cancels its timer first).
   // Called when switching away from a PDF so the server stays in sync.
-  function flushSave(file) {
-    if (!saveTimers.has(file)) {
-      return;
+  async function flushSave(file)
+  {
+    if (!saveTimers.has(file) || saving.has(file)) {
+      return; // the save on its way comes back here when it is done
     }
-    clearTimeout(saveTimers.get(file));
-    saveTimers.delete(file);
-    saveBookmarks(file);
+    saving.add(file);
+    try {
+      await inTurnOf(file, function () {
+        clearTimeout(saveTimers.get(file));
+        saveTimers.delete(file);
+        return saveBookmarks(file);
+      });
+      if (unsaved.delete(file) && !unsaved.size) {
+        showToast('Saved');
+      }
+    }
+    catch (error) {
+      console.warn('Bookmark save error:', error);
+      unsaved.add(file);
+      showToast(error.is_signed_out ? 'Not saved: you are signed out. Sign in in another tab, then it is saved by itself' : 'Not saved, trying again', {stay: true});
+    }
+    saving.delete(file);
+    if (unsaved.has(file)) {
+      scheduleSave(file, SAVE_RETRY_MS);
+    }
+    else if (saveTimers.has(file)) {
+      scheduleSave(file); // changed while the save was on its way; its timer may have fired
+    }
   }
 
   // Capture the current view into file.savedView synchronously.
@@ -3839,11 +3996,26 @@
     scheduleSave(files.find(f => f.id === activeId));
   };
 
-  // Flush any pending saves before unload
-  window.addEventListener('pagehide', () => {
-    // Synchronous-ish: fire-and-forget; the browser will flush in-flight requests
-    for (const file of [...saveTimers.keys()]) {
-      flushSave(file);
+  // Files with a mark the note does not have yet. A scroll alone is no such thing.
+  function filesWithUnsavedMarks()
+  {
+    return Array.from(new Set([...saveTimers.keys(), ...saving])).filter(hasUnsavedMarks);
+  }
+
+  // Asks before leaving when the last save, below, would not do.
+  window.addEventListener('beforeunload', function (event) {
+    if (filesWithUnsavedMarks().some(v => unsaved.has(v) || !v.synced || (bookmarksBlob(v).size > KEEPALIVE_MAX_BYTES))) {
+      event.preventDefault();
+    }
+  });
+
+  // The page is on its way out: there is no time to read the file before it is
+  // written, so one that was never read is left alone.
+  window.addEventListener('pagehide', function () {
+    document.activeElement?.blur(); // keeps a note being typed, as a click elsewhere does
+    for (const file of filesWithUnsavedMarks().filter(v => v.synced)) {
+      const blob = bookmarksBlob(file);
+      putBookmarks(file, blob, {keepalive: (blob.size <= KEEPALIVE_MAX_BYTES)}).catch(e => console.warn('Bookmark save error:', e));
     }
   });
 

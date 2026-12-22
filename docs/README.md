@@ -176,7 +176,8 @@ apps/my-app/settings.json
 
 is stored on disk as `<note>/files/apps/my-app/settings.json`. The PDF app
 follows this convention with paths such as `apps/pdf/_session.json` and
-`apps/pdf/<pdf-path>.bookmarks.json`.
+`apps/pdf/<pdf-path>.bookmarks.json`. A bookmarks file it cannot read it renames
+to `apps/pdf/<pdf-path>.bookmarks.broken-<time>.json` before it writes a new one.
 
 Use `PUT` when the app owns an exact path:
 
