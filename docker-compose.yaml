@@ -1,13 +1,26 @@
+# docs/running.md: for one person or several, on a computer of one's own or on
+# a server. Each way is a few lines in .env, beside this file.
 services:
   authwall:
     image: vbarbarosh/authwall
     restart: unless-stopped
+    depends_on:
+      folders:
+        condition: service_completed_successfully
+    # Any setting of authwall can stand in .env.
+    env_file:
+      - path: .env
+        required: false
     environment:
       AUTHWALL_UPSTREAM_URL: http://notes:3000
       AUTHWALL_WEBSOCKETS: true
       AUTHWALL_SEED: ${AUTHWALL_SEED:-foo:foo}
       # Nobody makes an account on the sign-in page; true lets every visitor.
       AUTHWALL_SIGN_UP: ${AUTHWALL_SIGN_UP:-false}
+      # What the browser's address bar shows: a terminal opens there only.
+      AUTHWALL_PUBLIC_URL: ${AUTHWALL_PUBLIC_URL:-http://localhost:3000}
+      # hops/1 when a proxy, such as the caddy below, stands in front.
+      AUTHWALL_TRUST_PROXY: ${AUTHWALL_TRUST_PROXY:-none}
     ports:
       # This computer only; NOTES_LISTEN=0.0.0.0 opens it to every network.
       - ${NOTES_LISTEN:-127.0.0.1}:3000:3000
@@ -17,7 +30,12 @@ services:
   notes:
     build: .
     image: vbarbarosh/notes
+    # The released image; `docker compose up --build` makes one of these files.
+    pull_policy: missing
     restart: unless-stopped
+    depends_on:
+      folders:
+        condition: service_completed_successfully
     environment:
       # true: whoever signs in gets a shell here, which reads everyone's notes.
       NOTES_TERMINALS: ${NOTES_TERMINALS:-false}
@@ -28,3 +46,26 @@ services:
       YT_DLP_FORCE_IPV4: ${YT_DLP_FORCE_IPV4:-false}
     volumes:
       - ./data-notes:/app/data
+
+  # HTTPS for a server, with COMPOSE_PROFILES=https. It gets the certificate for
+  # the address in AUTHWALL_PUBLIC_URL by itself, and renews it.
+  caddy:
+    profiles: [https]
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${AUTHWALL_PUBLIC_URL:-http://localhost:3000} --to authwall:3000
+    ports:
+      - 80:80
+      - 443:443
+    volumes:
+      - ./data-caddy:/data
+
+  # Runs once at each start: on Linux Docker makes the folders below as root,
+  # and the two apps, which run as user 1000, could not write to them.
+  folders:
+    image: vbarbarosh/notes
+    user: root
+    entrypoint: [sh, -c, 'find /data -mindepth 1 -maxdepth 1 -user root -exec chown 1000:1000 {} + || true']
+    volumes:
+      - ./data-authwall:/data/authwall
+      - ./data-notes:/data/notes

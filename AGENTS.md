@@ -16,8 +16,10 @@ A note-taking app backed by the file system: an Express server (`src/index.js`,
   app or run it adds its line under `## Unreleased`, in the same commit, in
   their words. What they must do when upgrading goes under `### Upgrading`.
 - `npm run lint` checks `src/` against the rulebook (below).
-- [README.md](README.md) — what the app does; [docs/README.md](docs/README.md)
-  — the API; [docs/youtube.md](docs/youtube.md) — yt-dlp setup on a VPS;
+- [README.md](README.md) — what the app does; [docs/running.md](docs/running.md)
+  — running it for one person or several, at home or on a server, by
+  `docker-compose.yaml`; [docs/README.md](docs/README.md) — the API;
+  [docs/youtube.md](docs/youtube.md) — yt-dlp setup on a VPS;
   [JOBS.md](JOBS.md) — the background jobs specification.
 - [FORMATTING.md](FORMATTING.md) — this project's own formatting notes: Vue
   directive values, Vue attribute order, function declarations. They stand

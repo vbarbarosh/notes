@@ -2,6 +2,7 @@
 /.idea
 /data
 /data-authwall/
+/data-caddy/
 /data-notes/
 /node_modules
 /.env

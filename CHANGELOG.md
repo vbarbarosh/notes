@@ -16,6 +16,10 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The terminal is off until `NOTES_TERMINALS=true` is set, in `.env` with Docker
   Compose. `TERMINAL_ENABLED` is no longer read.
 
+- With a proxy of your own in front of the setup of `docker-compose.yaml`, put
+  `AUTHWALL_TRUST_PROXY=hops/1` in `.env`: without it all visitors count as one,
+  and the wrong passwords of one keep the others out.
+
 ### Security
 
 - A request with a broken address can no longer stop the server.
@@ -30,6 +34,19 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   you look at it: on the files page, in the demo browser, on the API page or by
   the bookmarks of a PDF. It could read and change all your notes. A page you
   open in a new tab keeps no cookies and no `localStorage` any more.
+
+### Added
+
+- [Running notes](docs/running.md) says how: for one person or several, on a
+  computer of your own or on a server.
+- The setup of `docker-compose.yaml` brings HTTPS by itself, with
+  `COMPOSE_PROFILES=https` in `.env`, and takes every setting of authwall from
+  there.
+
+### Changed
+
+- `docker compose up` takes the released image; `docker compose up --build` makes
+  one of your copy of the source.
 
 ### Fixed
 
@@ -61,6 +78,10 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - In the dark theme the head of a table in a note can be read.
 - After a picture is added to a long note, scrolling down to it no longer throws
   you back up when it loads.
+- The setup of `docker-compose.yaml` starts in an empty folder on Linux; both
+  apps ended at once there, for Docker had made their folders as root.
+- In that setup a terminal opens at `http://localhost:3000`, and at any other
+  address once `AUTHWALL_PUBLIC_URL` in `.env` names it; it ended at once.
 
 ### Dependencies
 

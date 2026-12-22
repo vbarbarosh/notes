@@ -5,7 +5,8 @@
 
 # notes
 
-A minimal note-taking app backed by the file system.
+A minimal note-taking app backed by the file system, for one person or several,
+on a computer of your own or on a server.
 
 Supports creating, editing, deleting, and listing notes.
 Each note is stored as a directory with associated files.
@@ -14,44 +15,28 @@ Each note is stored as a directory with associated files.
 
 https://github.com/user-attachments/assets/15b29105-69e5-49c8-892c-4da7226dec2d
 
-## Authentication
+## Quick start
 
-Natively supports [authwall](https://github.com/vbarbarosh/authwall) — a minimal login
-gateway for protecting internal apps. Authwall sits in front of the app as a reverse
-proxy, handles sign-in, and forwards each authenticated request with an `X-Auth-User`
-header, which the app picks up as the current user.
+For yourself, on this computer, with [Docker](https://docs.docker.com/get-docker/):
 
-The bundled `docker-compose.yaml` runs this setup out of the box, for this
-computer only:
+    docker run -d --name notes --restart unless-stopped \
+        -p 127.0.0.1:3000:3000 -v notes-data:/app/data vbarbarosh/notes
 
-    docker compose up
-    # http://localhost:3000 — sign in via authwall (seed user foo, password foo)
+Open http://localhost:3000
 
-To open the app to a network, first give it a user of your own, in `.env`:
+For several people, or on a server, [authwall](https://github.com/vbarbarosh/authwall)
+stands in front and signs everyone in, and each finds their own notes. The
+bundled `docker-compose.yaml` starts both, with HTTPS where you want it.
 
-    AUTHWALL_SEED=me:a-long-password
-    NOTES_LISTEN=0.0.0.0
+## Documentation
 
-A `foo` made by an earlier start stays: change its password.
+Every way to run it, step by step: **[Running notes](docs/running.md)**
 
-The sign-in page makes no accounts: the users are those of `AUTHWALL_SEED`.
-With `AUTHWALL_SIGN_UP=true` in `.env` every visitor can make one.
-
-With `NOTES_TERMINALS=true` in `.env` the **⋯** menu of a note opens a terminal
-in the folder of the note. It is a shell in the container and reads the notes of
-every user: leave it off when you are not the only one.
-
-## Docker image
-
-Every release is an image on Docker Hub,
-[vbarbarosh/notes](https://hub.docker.com/r/vbarbarosh/notes), under three
-tags: its version, as `1.1.0`, its major version, `1`, and `latest`. To run it
-without the sign-in, for this computer only:
-
-    docker run -p 127.0.0.1:3000:3000 -v notes-data:/app/data vbarbarosh/notes
-
-[CHANGELOG.md](CHANGELOG.md) says what each release changed, and what to do
-when upgrading.
+* [YouTube](docs/youtube.md) — downloads, and what to do when they fail on a
+  server
+* [The API](docs/README.md) — every request of the app
+* [Changelog](CHANGELOG.md) — what each release changed, and what to do when
+  upgrading
 
 ## YouTube downloads
 
