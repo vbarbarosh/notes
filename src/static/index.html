@@ -38,7 +38,7 @@ const app = Vue.createApp({
                         v-bind:notes="filtered_notes"
                         v-bind:active-uid="active_note?.uid" />
 
-        <div class="ma max-w600">
+        <div class="ma max-w600 notes-column">
 
             <sticky-head v-bind:hold="(tag_picker_open || composer_held)">
                 <notes-new

@@ -38,6 +38,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - A note deleted right after one of its files goes at once; it stayed, with "An
   error occurred".
 
+- In a window as wide as half a screen the list at the side no longer covers the
+  beginning of every line of your notes.
+
 ## 1.1.0, 2026/12/22
 
 ### Upgrading

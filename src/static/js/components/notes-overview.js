@@ -139,8 +139,23 @@ css`
         color: var(--color-select-ink);
     }
 
-    @media (max-width: 700px) {
+    /* No room for the list and the notes. */
+    @media (max-width: 863px) {
         .notes-overview {
+            display: none;
+        }
+    }
+
+    /* The notes keep the middle of the window, but clear of the list. */
+    @media (min-width: 864px) {
+        .notes-overview + .notes-column {
+            margin-left: max(231px, calc(50% - 300px));
+        }
+    }
+
+    /* Between the two there is no room for the date beside a note. */
+    @media (min-width: 864px) and (max-width: 1239px) {
+        .notes-overview + .notes-column .note-calendar {
             display: none;
         }
     }

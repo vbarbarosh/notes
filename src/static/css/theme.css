@@ -177,6 +177,13 @@ body {
     content-visibility: auto;
 }
 
+/* The date hangs outside the card: a window without room for it would cut it. */
+@media (max-width: 760px) {
+    .note-card .note-calendar {
+        display: none;
+    }
+}
+
 .note-card .markdown {
     contain-intrinsic-size: auto 120px;
 }
