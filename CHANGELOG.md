@@ -43,6 +43,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   `COMPOSE_PROFILES=https` in `.env`, and takes every setting of authwall from
   there.
 
+- `PUT /api/v1/notes/:note_uid/files/*?overwrite=0` makes a file only when its
+  path is free, and answers 409 when it is not.
+
 ### Changed
 
 - `docker compose up` takes the released image; `docker compose up --build` makes
@@ -93,6 +96,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   that takes long shows as "saving…" at the bottom. One that fails or gets no
   answer shows there in red, with the reason, and is tried again by itself. In
   both cases the page asks before you close it.
+
+- On the files page a file or a folder whose name is taken gets a number, such as
+  `plan_2.txt`. Renamed, moved, restored or dropped onto a taken name, it wrote
+  over the file that was there or was never saved. A new file no longer replaces
+  one of the same name that another tab has put into the note.
 
 ### Dependencies
 

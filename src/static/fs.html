@@ -167,6 +167,11 @@
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   #toast svg{color:var(--accent);flex:none}
 
+  #toast span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .modal-back{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.42);backdrop-filter:blur(2px)}
   .modal-back.show{display:flex}
   .modal{width:420px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--border);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.45);overflow:hidden}
@@ -359,12 +364,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   const NOTE_ANSWER_MS = 30000; // without an answer a request is given up, or it would hold up all after it
   const NOTE_SLOWEST_BYTES_PER_MS = 10; // on a slow line a big file gets as much more time as it needs
   const NOTE_KEEPALIVE_MAX_BYTES = 60000; // browsers send 64 KB at most for a page that is gone
+  const NOTE_JSON = {'Content-Type': 'application/json'};
   var noteSaveTimer = null, noteDirtySince = 0, noteBlocked = false, noteErrShown = false;
   var noteFailure = '', noteRetryMs = NOTE_RETRY_MS; /* noteFailure: why the last save did not get through, until one does */
   var noteIsSlow = false; /* a save takes long, until all is saved */
   var noteSettingsBusy = false, noteSettingsQueued = false, noteSettingsExists = false;
   var noteSyncBusy = false, noteSyncQueued = false, noteAssetPvTimer = null;
   var noteIndex = {}; /* file id -> {path, content}: last state confirmed on the server */
+  const noteUnanswered = {}; // file id -> {path, content}: a new file that got no answer, so the server may have it
   var noteBodyLast = null, NOTE_SYS_ID = 'n___README';
   function encodePath(p){ return String(p).split('/').map(encodeURIComponent).join('/'); }
   function noteFileUrl(path){ return '/api/v1/notes/' + NOTE + '/files/' + encodePath(path); }
@@ -398,19 +405,21 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       .then(function(){ noteSettingsBusy = false; if(noteSettingsQueued){ noteSettingsQueued = false; notePushSettings(); } });
   }
   function noteFileBlob(f){ return f.binary ? dataURLtoBlob(f.content) : new Blob([f.content == null ? '' : String(f.content)], {type:mimeForName(f.name)}); }
-  /* what the workspace holds and the server does not, as file-API calls in their order */
+  /* what the workspace holds and the server does not, as file-API calls in their order: a file
+     leaves a path before another comes to it */
   function noteOps(){
     if(!NOTE || !S || noteBlocked) return [];
-    var byId = {}, out = [];
+    var byId = {}, out = [], puts = [];
     S.files.forEach(function(f){ byId[f.id] = f; });
     Object.keys(noteIndex).forEach(function(id){ if(!byId[id]) out.push({op:'del', id:id, path:noteIndex[id].path}); });
     S.files.forEach(function(f){
       if(f._system || f._pending || f._error) return;
       var p = zipPath(f), ix = noteIndex[f.id];
-      if(!ix){ out.push({op:'put', f:f, path:p}); return; }
-      if(ix.path !== p) out.push({op:'move', f:f, from:ix.path, path:p});
-      if(ix.content !== f.content) out.push({op:'put', f:f, path:p});
+      if(!ix){ puts.push({op:'new', f:f, path:p}); return; }
+      if(ix.path !== p) out.push({op:'move', f:f, path:p});
+      if(ix.content !== f.content) puts.push({op:'put', f:f, path:p});
     });
+    out.push(...puts);
     var sysf = fileById(NOTE_SYS_ID);
     if(sysf && !sysf._pending && !sysf._error && noteBodyLast!==null && sysf.content!==noteBodyLast) out.push({op:'body', f:sysf});
     return out;
@@ -418,18 +427,33 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   // The index takes what was sent, not what the file holds when the answer comes: what was typed
   // in between is still to be saved.
   async function noteSend(o, options) {
+    if (o.op === 'new') {
+      await noteSendNew(o.f, o.path, options);
+      return;
+    }
     const content = o.f?.content;
     const index = o.f && noteIndex[o.f.id];
-    // A move that failed has left the file where it was.
-    const path = (o.op === 'put' && index) ? index.path : o.path;
-    const response = await noteRequest(o, path, options);
-    if (response.status === 404 && o.op === 'move') {
+    if (o.op === 'put' && !index) {
+      return; // its move has just found it gone: it goes as a new file
+    }
+    const holder = (o.op === 'move') && noteHolder(o.path);
+    if (holder) {
+      await noteMakeRoom(holder, options);
+    }
+    const response = await noteRequest(o, options);
+    if (o.op === 'move' && response.status === 409) {
+      noteStepAside(o.f, o.path);
+      return;
+    }
+    if (o.op === 'move' && response.status === 404) {
       // It is not there any more: moved by a request whose answer was lost, or removed by
       // another tab. The file is sent whole to its new path.
-      index.content = null;
+      noteUnanswered[o.f.id] = {path: o.path, content: index.content};
+      delete noteIndex[o.f.id];
       noteSyncQueued = true;
+      return;
     }
-    else if (response.status !== 404 || o.op !== 'del') {
+    if (response.status !== 404 || o.op !== 'del') {
       noteAssertOk(response);
     }
     switch (o.op) {
@@ -437,29 +461,112 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       delete noteIndex[o.id];
       break;
     case 'move':
-      index.path = path;
+      index.path = o.path;
       break;
     case 'body':
       noteBodyLast = content;
       break;
     case 'put':
-      noteIndex[o.f.id] = {path, content};
+      index.content = content;
       break;
     }
   }
-  function noteRequest(o, path, options) {
-    const headers = {'Content-Type': 'application/json'};
+  // Without an answer it is not known whether the server has the file. So the same is sent again,
+  // whatever was changed since, and a path that is taken then may be taken by this very file.
+  async function noteSendNew(f, path, options) {
+    const before = noteUnanswered[f.id];
+    const sent = before || {path, content: f.content};
+    noteUnanswered[f.id] = sent;
+    const holder = noteHolder(sent.path);
+    if (holder) {
+      await noteMakeRoom(holder, options);
+    }
+    const response = await app_fetch(`${noteFileUrl(sent.path)}?overwrite=0`, {...options, method: 'PUT', body: noteForm(f, sent.content)});
+    const is_there = !!before && (response.status === 409) && await noteHasFile(sent.path, noteFileBlob({...f, content: sent.content}), options);
+    delete noteUnanswered[f.id];
+    if (response.status === 409 && !is_there) {
+      noteStepAside(f, sent.path);
+      return;
+    }
+    if (!is_there) {
+      noteAssertOk(response);
+    }
+    noteIndex[f.id] = sent;
+    noteSyncQueued = noteSyncQueued || !!before;
+  }
+  // The last save of a page on its way out: with nobody left to give a new file another name, the
+  // server gives it a free one. The page may come back, so the answer counts.
+  async function noteSendLast(o, options) {
+    if (o.op !== 'new') {
+      await noteSend(o, options);
+      return;
+    }
+    const content = o.f.content;
+    const response = await app_fetch(`/api/v1/notes/${NOTE}/files`, {...options, method: 'POST', body: noteForm(o.f, content, o.path)});
+    noteAssertOk(response);
+    const {path} = await response.json();
+    noteIndex[o.f.id] = {path, content};
+  }
+  function noteRequest(o, options) {
     switch (o.op) {
     case 'del':
-      return app_fetch(noteFileUrl(path), {...options, method: 'DELETE'});
+      return app_fetch(noteFileUrl(o.path), {...options, method: 'DELETE'});
     case 'move':
-      return app_fetch(noteFileUrl(o.from), {...options, method: 'PATCH', headers, body: JSON.stringify({path})});
+      return noteRename(noteIndex[o.f.id].path, o.path, options);
     case 'body':
-      return app_fetch(`/api/v1/notes/${NOTE}`, {...options, method: 'PATCH', headers, body: JSON.stringify({body: o.f.content})});
+      return app_fetch(`/api/v1/notes/${NOTE}`, {...options, method: 'PATCH', headers: NOTE_JSON, body: JSON.stringify({body: o.f.content})});
     }
-    const form = new FormData();
-    form.append('file', noteFileBlob(o.f), o.f.name);
-    return app_fetch(noteFileUrl(path), {...options, method: 'PUT', body: form});
+    // A move that failed has left the file where it was.
+    return app_fetch(noteFileUrl(noteIndex[o.f.id].path), {...options, method: 'PUT', body: noteForm(o.f, o.f.content)});
+  }
+  function noteRename(from, path, options) {
+    return app_fetch(noteFileUrl(from), {...options, method: 'PATCH', headers: NOTE_JSON, body: JSON.stringify({path})});
+  }
+  function noteForm(f, content, name = f.name) {
+    const out = new FormData();
+    out.append('file', noteFileBlob({...f, content}), name);
+    return out;
+  }
+  async function noteHasFile(path, blob, options) {
+    const response = await app_fetch(noteReadUrl(path), {...options, cache: 'no-store'});
+    const [there, sent] = await Promise.all([response, blob].map(async v => new Uint8Array(await v.arrayBuffer())));
+    return response.ok && (there.length === sent.length) && there.every((v, i) => v === sent[i]);
+  }
+  // Another file of this page that is still on the path, and has to leave it.
+  function noteHolder(path) {
+    return Object.values(noteIndex).find(v => v.path === path);
+  }
+  // It leaves now, for a name of its own, as when two files change names: its turn comes later.
+  async function noteMakeRoom(holder, options) {
+    const [base, ext] = splitExt(holder.path);
+    const path = `${base}_${uid()}${ext}`;
+    const response = await noteRename(holder.path, path, options);
+    if (response.status !== 404) {
+      noteAssertOk(response);
+    }
+    holder.path = path;
+  }
+  // Another tab, the notes page or a job has put a file there that this page has not seen. It comes
+  // into the tree, and the file of this page gets the next free name, in the text it was pasted into
+  // as well.
+  function noteStepAside(f, path) {
+    noteSyncQueued = true;
+    if (!S.files.includes(f) || (zipPath(f) !== path)) {
+      return; // deleted or renamed since
+    }
+    const name = f.name;
+    const theirs = noteFile(uid(), path, name, f.folderId);
+    S.files.push(theirs);
+    noteFetchContent(theirs);
+    f.name = uniqueFileName(name, f.folderId, f);
+    tellName(name, f.name);
+    const doc = fileById(f._docId);
+    if (doc) {
+      replaceInFile(doc, refElementFor(doc, name, f.mime), refElementFor(doc, f.name, f.mime));
+    }
+    if (!renamingId && !renamingFolderId && !headerRenaming) {
+      renderAll();
+    }
   }
   async function noteSyncNow() {
     if (noteSyncBusy) {
@@ -527,6 +634,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function noteOpBytes(o) {
     const around = 500; // the form around the file
     switch (o.op) {
+    case 'new':
     case 'put':
       return fileBytes(o.f) + around;
     case 'body':
@@ -545,7 +653,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     const ops = noteOps();
     const keepalive = noteCanSendLast(ops);
     for (const o of ops) {
-      noteSend(o, {keepalive}).catch(e => console.warn('Not saved:', e));
+      noteSendLast(o, {keepalive}).catch(e => console.warn('Not saved:', e));
     }
     if (noteSaveTimer) {
       notePushSettings();
@@ -580,11 +688,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     paths.forEach(function(p){
       var segs = p.split('/'), name = segs.pop();
       var fid = segs.length ? ensureDir(segs.join('/')) : null;
-      var f = {id:'n_' + encodeURIComponent(p), name:name, folderId:fid, content:'', _path:p, _pending:true};
-      if(fileIsBinary(name, '')){ f.binary = true; f.mime = guessMime(name); }
-      files.push(f);
+      files.push(noteFile('n_' + encodeURIComponent(p), p, name, fid));
     });
     return {files:files, folders:folders};
+  }
+  // A file the note has, before its content is here.
+  function noteFile(id, path, name, folderId) {
+    const is_binary = fileIsBinary(name, '');
+    return {id, name, folderId, content: '', _path: path, _pending: true, ...(is_binary && {binary: true, mime: guessMime(name)})};
   }
   function noteFetchContent(f){
     var url = f._system ? ('/r/' + NOTE + '/' + encodePath(f._path)) : noteReadUrl(f._path);
@@ -1015,6 +1126,15 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       getScrollInfo:function(){ return {left:view.scrollDOM.scrollLeft, top:view.scrollDOM.scrollTop}; },
       scrollTo:function(left, top){ view.scrollDOM.scrollLeft=left; view.scrollDOM.scrollTop=top; },
       replaceSelection:function(t){ view.dispatch(view.state.replaceSelection(t)); },
+      /* Only the places themselves change, so the cursor stays at its text. */
+      replaceAll:function(from, to){
+        const text = api.getValue();
+        const changes = [];
+        for (let i = text.indexOf(from); i !== -1; i = text.indexOf(from, i + from.length)) {
+          changes.push({from: i, to: i + from.length, insert: to});
+        }
+        view.dispatch({changes});
+      },
       refresh:function(){ view.requestMeasure(); },
       focus:function(){ view.focus(); },
       on:function(name, fn){ handlers[name].push(fn); }
@@ -1090,6 +1210,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     }
     return isImg ? ('<img src="'+path+'" alt="'+esc(splitExt(fileName)[0])+'">') : ('<a href="'+path+'">'+esc(fileName)+'</a>');
   }
+  function replaceInFile(f, from, to) {
+    if (cm && (f === activeFile())) {
+      cm.replaceAll(from, to);
+    }
+    else {
+      f.content = f.content.split(from).join(to);
+    }
+  }
   function insertIntoActiveEditor(text){
     if(cm && !cm.getOption('readOnly')){ cm.replaceSelection(text); cm.focus(); return true; }
     var ta=document.getElementById('fallback');
@@ -1118,7 +1246,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
           var hasName = file.name && /\.[a-z0-9]+$/i.test(file.name);
           var base = hasName ? file.name : stampName('pasted', extForMime(d.mime, file.type));
           var name = uniqueFileName(base, folderId);
-          var nf={ id:uid(), name:name, folderId:folderId, content:d.content };
+          var nf={ id:uid(), name:name, folderId:folderId, content:d.content, _docId:f.id };
           if(d.binary){ nf.binary=true; nf.mime=d.mime||guessMime(name); }
           if(folderChainReadonly(folderId)) nf.readonly=true;
           S.files.push(nf);
@@ -1497,8 +1625,8 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     var name=(inp.value||'').trim();
     if(!name){ err.textContent='Enter a file name.'; return; }
     if(!/\.[a-z0-9]+$/i.test(name)) name += t.ext;
-    name = uniqueFileName(name, newFileCtx.folderId||null);
-    var f={ id:uid(), name:name, folderId:newFileCtx.folderId||null, content:t.content() };
+    var f={ id:uid(), content:t.content() };
+    placeFile(f, name, newFileCtx.folderId||null);
     if(folderChainReadonly(newFileCtx.folderId||null)) f.readonly=true;
     S.files.push(f); S.activeId=f.id;
     if(newFileCtx.folderId){ var p=folderById(newFileCtx.folderId); if(p) p.collapsed=false; }
@@ -1507,7 +1635,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   function newSubfolder(parentId){
     if(parentId){ var p=folderById(parentId); if(p) p.collapsed=false; }
-    var fo={id:uid(), name:'New Folder', parentId:parentId||null, collapsed:false};
+    var fo={id:uid(), name:uniqueFolderName('New Folder', parentId||null), parentId:parentId||null, collapsed:false};
     S.folders.push(fo); renamingFolderId=fo.id; save(); renderAll();
   }
   function duplicate(id){
@@ -1546,6 +1674,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(i<0) return;
     var e=S.trash.splice(i,1)[0];
     e.folders.forEach(function(fo){ if(fo.id===e.rootId && fo.parentId && !folderById(fo.parentId)) fo.parentId=null; });
+    e.folders.forEach(function(fo){ if(fo.id===e.rootId) placeFolder(fo, fo.name, fo.parentId||null); });
     e.folders.forEach(function(fo){ S.folders.push(fo); });
     e.files.forEach(function(f){ S.files.push(f); });
     if(e.files.length){ S.activeId=e.files[0].id; loadActiveIntoEditor(); updatePreview(); }
@@ -1568,20 +1697,20 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function restoreFile(id){
     var i=-1; for(var k=0;k<S.trash.length;k++) if(S.trash[k].id===id){i=k;break;}
     if(i<0) return;
-    var f=S.trash.splice(i,1)[0]; f.folderId=null; S.files.push(f); S.activeId=f.id;
+    var f=S.trash.splice(i,1)[0]; placeFile(f, f.name, null); S.files.push(f); S.activeId=f.id;
     save(); loadActiveIntoEditor(); updatePreview(); renderAll();
   }
   function purgeFile(id){ S.trash=S.trash.filter(function(x){return x.id!==id;}); save(); renderAll(); }
   function emptyTrash(){ S.trash=[]; save(); renderAll(); }
 
-  function commitRename(id,val){ var f=null; for(var i=0;i<S.files.length;i++) if(S.files[i].id===id){f=S.files[i];break;} if(f){var v=(val||'').trim(); if(v) f.name=v;} renamingId=null; save(); if(id===S.activeId){ loadActiveIntoEditor(); updatePreview(); } renderAll(); }
-  function commitRenameFolder(id,val){ var fo=folderById(id); if(fo){var v=(val||'').trim(); if(v) fo.name=v;} renamingFolderId=null; save(); renderAll(); }
+  function commitRename(id,val){ var f=null; for(var i=0;i<S.files.length;i++) if(S.files[i].id===id){f=S.files[i];break;} if(f){var v=(val||'').trim(); if(v) placeFile(f, v, f.folderId);} renamingId=null; save(); if(id===S.activeId){ loadActiveIntoEditor(); updatePreview(); } renderAll(); }
+  function commitRenameFolder(id,val){ var fo=folderById(id); if(fo){var v=(val||'').trim(); if(v) placeFolder(fo, v, fo.parentId);} renamingFolderId=null; save(); renderAll(); }
 
   /* ---------- drag/drop ---------- */
   function moveFile(id, beforeId, folderId){
     var i=-1; for(var k=0;k<S.files.length;k++) if(S.files[k].id===id){i=k;break;}
     if(i<0) return;
-    var f=S.files.splice(i,1)[0]; f.folderId=folderId;
+    var f=S.files[i]; placeFile(f, f.name, folderId); S.files.splice(i,1);
     if(folderChainReadonly(folderId)) f.readonly=true;
     if(beforeId){ var j=-1; for(var m=0;m<S.files.length;m++) if(S.files[m].id===beforeId){j=m;break;} S.files.splice(j<0?S.files.length:j,0,f); }
     else S.files.push(f);
@@ -1591,7 +1720,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(dragFolderId){
       var t=null; for(var i=0;i<S.files.length;i++) if(S.files[i].id===targetId){t=S.files[i];break;}
       var dest=t?(t.folderId||null):null;
-      if(dragFolderId!==dest && !isDescendantFolder(dest, dragFolderId)){ var fo=folderById(dragFolderId); if(fo){ fo.parentId=dest; if(folderChainReadonly(dest)) fo.readonly=true; } }
+      if(dragFolderId!==dest && !isDescendantFolder(dest, dragFolderId)){ var fo=folderById(dragFolderId); if(fo){ placeFolder(fo, fo.name, dest); if(folderChainReadonly(dest)) fo.readonly=true; } }
       dragFolderId=null; save(); renderAll(); return;
     }
     if(!dragId || dragId===targetId) return;
@@ -1600,14 +1729,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   function dropOnFolder(folderId){
     if(dragFolderId){
-      if(dragFolderId!==folderId && !isDescendantFolder(folderId, dragFolderId)){ var fo=folderById(dragFolderId); if(fo){ fo.parentId=folderId; if(folderChainReadonly(folderId)) fo.readonly=true; } var p=folderById(folderId); if(p) p.collapsed=false; }
+      if(dragFolderId!==folderId && !isDescendantFolder(folderId, dragFolderId)){ var fo=folderById(dragFolderId); if(fo){ placeFolder(fo, fo.name, folderId); if(folderChainReadonly(folderId)) fo.readonly=true; } var p=folderById(folderId); if(p) p.collapsed=false; }
       dragFolderId=null; save(); renderAll(); return;
     }
     if(!dragId) return;
     moveFile(dragId, null, folderId);
   }
   function dropOnRoot(){
-    if(dragFolderId){ var fo=folderById(dragFolderId); if(fo) fo.parentId=null; dragFolderId=null; save(); renderAll(); return; }
+    if(dragFolderId){ var fo=folderById(dragFolderId); if(fo) placeFolder(fo, fo.name, null); dragFolderId=null; save(); renderAll(); return; }
     if(!dragId) return;
     moveFile(dragId, null, null);
   }
@@ -1621,13 +1750,15 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     return new Promise(function(resolve){
       if(entry.isFile){
         readEntryFile(entry).then(function(fobj){
-          var nf={id:uid(), name:uniqueFileName(fobj.name, parentFolderId||null), folderId:parentFolderId||null, content:fobj.content};
+          var nf={id:uid(), content:fobj.content};
+          placeFile(nf, fobj.name, parentFolderId||null);
           if(fobj.binary){ nf.binary=true; nf.mime=fobj.mime; }
           if(folderChainReadonly(parentFolderId||null)) nf.readonly=true;
           S.files.push(nf); created.files.push(nf); resolve();
         });
       } else if(entry.isDirectory){
-        var fo={id:uid(), name:entry.name, parentId:parentFolderId||null, collapsed:false};
+        var fo={id:uid(), collapsed:false};
+        placeFolder(fo, entry.name, parentFolderId||null);
         if(folderChainReadonly(parentFolderId||null)) fo.readonly=true;
         S.folders.push(fo); created.folders.push(fo);
         readDir(entry.createReader()).then(function(ents){
@@ -1640,19 +1771,67 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     var cm2=(name||'').match(/(\.drawio\.[a-z0-9]+|\.tar\.(?:gz|bz2|xz))$/i);
     if(cm2){ return [name.slice(0, name.length-cm2[1].length), cm2[1]]; }
     var dot=name.lastIndexOf('.');
-    return dot>0 ? [name.slice(0,dot), name.slice(dot)] : [name, ''];
+    return dot>name.lastIndexOf('/')+1 ? [name.slice(0,dot), name.slice(dot)] : [name, ''];
   }
   function defaultBaseForType(type){ var tpl=templateForType(type); if(tpl){ var b=splitExt(tpl.name)[0]; if(b) return b; } return 'untitled'; }
-  function uniqueFileName(name, folderId){
-    var taken={}; S.files.forEach(function(f){ if((f.folderId||null)===(folderId||null)) taken[(f.name||'').toLowerCase()]=1; });
-    if(!taken[(name||'').toLowerCase()]) return name;
-    var parts=splitExt(name), base=parts[0], ext=parts[1];
-    var i=2, cand; do{ cand=base+'_'+i+ext; i++; }while(taken[cand.toLowerCase()]);
-    return cand;
+  // Two files with one path are one file on the server, so a name whose path is taken gets a number.
+  // `self` is the file or folder that is named: its own path is not taken.
+  function uniqueFileName(name, folderId, self) {
+    const [base, ext] = splitExt(name);
+    return uniqueName(base, ext, folderId, self);
+  }
+  function uniqueFolderName(name, parentId, self) {
+    return uniqueName(name, '', parentId, self);
+  }
+  function uniqueName(base, ext, folderId, self) {
+    const dir = folderSegs(folderId).map(v => `${v}/`).join('');
+    let name = `${base}${ext}`;
+    for (let i = 2; isPathTaken(`${dir}${name}`, self); ++i) {
+      name = `${base}_${i}${ext}`;
+    }
+    return name;
+  }
+  function isPathTaken(path, self) {
+    const wanted = path.toLowerCase();
+    if (NOTE && (wanted === 'apps')) {
+      return true; // the apps keep their own files there, and the tree does not show them
+    }
+    return S.files.some(v => has_path(v, zipPath)) || S.folders.some(v => has_path(v, folderPath));
+
+    // Names are compared first, for a path takes longer to put together.
+    function has_path(item, path_of) {
+      return (item !== self) && wanted.endsWith(item.name.toLowerCase()) && (path_of(item).toLowerCase() === wanted);
+    }
+  }
+  function folderPath(fo) {
+    return folderSegs(fo.id).join('/');
+  }
+  // Names a file in a folder, and tells when it could not have the name asked for.
+  function placeFile(f, name, folderId) {
+    if (S.files.includes(f) && (f.name === name) && ((f.folderId || null) === (folderId || null))) {
+      return; // it is there already
+    }
+    f.folderId = folderId;
+    f.name = uniqueFileName(name, folderId, f);
+    tellName(name, f.name);
+  }
+  function placeFolder(fo, name, parentId) {
+    if (S.folders.includes(fo) && (fo.name === name) && ((fo.parentId || null) === (parentId || null))) {
+      return;
+    }
+    fo.parentId = parentId;
+    fo.name = uniqueFolderName(name, parentId, fo);
+    tellName(name, fo.name);
+  }
+  function tellName(asked, given) {
+    if (given !== asked) {
+      showToast(`That name is taken, so it is called \u201c${given}\u201d`, true);
+    }
   }
   function importFileObj(file, parentId, created, idx){
     return readDroppedFile(file).then(function(d){
-      var nf={id:uid(), name:uniqueFileName(file.name||('file-'+(idx||0)), parentId||null), folderId:parentId||null, content:d.content};
+      var nf={id:uid(), content:d.content};
+      placeFile(nf, file.name||('file-'+(idx||0)), parentId||null);
       if(d.binary){ nf.binary=true; nf.mime=d.mime; }
       if(folderChainReadonly(parentId||null)) nf.readonly=true;
       S.files.push(nf); created.files.push(nf);
@@ -1840,7 +2019,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       var lockF = fo.readonly ? '<span class="lock" title="Read-only folder">'+SVG_LOCK+'</span>' : '';
       var nameHTML = (renamingFolderId===fo.id)
         ? '<input class="rn-input" data-rninput="folder" data-id="'+fo.id+'" value="'+esc(fo.name)+'">'
-        : '<span class="nm" data-rnname="folder" data-id="'+fo.id+'">'+esc(fo.name)+'</span>';
+        : '<span class="nm" data-rnname="folder" data-id="'+fo.id+'" title="'+esc(fo.name)+'">'+esc(fo.name)+'</span>';
       return '<div class="'+cls+'" draggable="true" data-row="folder" data-id="'+fo.id+'" style="margin-left:'+(6+depth*16)+'px">'
         + '<span class="caret" data-caret="'+fo.id+'" style="transform:rotate('+(r.open?90:0)+'deg)">'+SVG_CARET+'</span>'
         + '<span class="ico folder">'+(r.open?SVG_FOLDER_OPEN:SVG_FOLDER_CLOSED)+'</span>'
@@ -1855,7 +2034,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       var cls2='row file'+(active?' active':'')+(menu&&menu.id===fl.id?' menuopen':'');
       var nameHTML2 = (renamingId===fl.id)
         ? '<input class="rn-input" data-rninput="file" data-id="'+fl.id+'" value="'+esc(fl.name)+'">'
-        : '<span class="nm" data-rnname="file" data-id="'+fl.id+'">'+esc(fl.name)+'</span>';
+        : '<span class="nm" data-rnname="file" data-id="'+fl.id+'" title="'+esc(fl.name)+'">'+esc(fl.name)+'</span>';
       var star = (S.templates && S.templates[fileType(fl.name)]===fl.id) ? '<span class="star" title="'+typeLabel(fileType(fl.name))+' template">'+SVG_STAR+'</span>' : '';
       var lockFl = isFileReadonly(fl) ? '<span class="lock" title="Read-only">'+SVG_LOCK+'</span>' : '';
       var fico = (fl.binary && /^image\//.test(fl.mime||'')) ? SVG_IMAGE : SVG_FILE;
@@ -1955,7 +2134,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       var inp=host.querySelector('#hrn');
       focusRename(inp, true);
       inp.addEventListener('keydown', function(e){ if(e.key==='Enter') inp.blur(); if(e.key==='Escape'){ headerRenaming=false; renderEditorHeader(); } });
-      inp.addEventListener('blur', function(){ var v=inp.value.trim(); if(v) f.name=v; headerRenaming=false; save(); loadActiveIntoEditor(); updatePreview(); renderAll(); });
+      inp.addEventListener('blur', function(){ var v=inp.value.trim(); if(v) placeFile(f, v, f.folderId); headerRenaming=false; save(); loadActiveIntoEditor(); updatePreview(); renderAll(); });
     } else {
       host.innerHTML='<span class="fname" title="Double-click to rename">'+esc(f?f.name:'No snippet')+'</span>'+((f&&isFileReadonly(f))?'<span class="ro-pill">'+SVG_LOCK+'Read-only</span>':'');
       var sp=host.querySelector('.fname');

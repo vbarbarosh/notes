@@ -24,7 +24,7 @@ GET /api/v1/notes/:note_uid/files                  List files; optional ?q=, ?mi
 POST /api/v1/notes/:note_uid/files {file}          Upload a multipart file; optional ?overwrite=1
 HEAD /api/v1/notes/:note_uid/files/*               Get file headers
 GET /api/v1/notes/:note_uid/files/*                Read a file
-PUT /api/v1/notes/:note_uid/files/* {file}         Create or replace an exact path
+PUT /api/v1/notes/:note_uid/files/* {file}         Create or replace an exact path; ?overwrite=0 only creates it
 PATCH /api/v1/notes/:note_uid/files/* {path}       Rename or move a file
 DELETE /api/v1/notes/:note_uid/files/*             Move a file to trash
 ```

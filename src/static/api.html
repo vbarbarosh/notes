@@ -652,7 +652,7 @@ const api_reference = [
       {method: 'POST', path: '/api/v1/notes/:note_uid/files', body: '{file}', desc: 'Upload a multipart file; optional ?overwrite=1'},
       {method: 'HEAD', path: '/api/v1/notes/:note_uid/files/*', desc: 'Get file headers'},
       {method: 'GET', path: '/api/v1/notes/:note_uid/files/*', desc: 'Read a file'},
-      {method: 'PUT', path: '/api/v1/notes/:note_uid/files/*', body: '{file}', desc: 'Create or replace an exact path'},
+      {method: 'PUT', path: '/api/v1/notes/:note_uid/files/*', body: '{file}', desc: 'Create or replace an exact path; ?overwrite=0 only creates it'},
       {method: 'PATCH', path: '/api/v1/notes/:note_uid/files/*', body: '{path}', desc: 'Rename or move a file'},
       {method: 'DELETE', path: '/api/v1/notes/:note_uid/files/*', desc: 'Move a file to trash'},
     ],

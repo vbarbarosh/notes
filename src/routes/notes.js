@@ -287,6 +287,7 @@ async function notes_upload_file(req, res)
 }
 
 // PUT /api/v1/notes/:note_uid/files/{*path} | file=@/path/to/file
+// PUT /api/v1/notes/:note_uid/files/{*path}?overwrite=0 | file=@/path/to/file
 async function notes_file_put(req, res)
 {
     const file = req.file;
@@ -311,13 +312,24 @@ async function notes_file_put(req, res)
         return;
     }
 
+    let is_taken = false;
     try {
-        await fs_mkdirp(fs_path_dirname(target.file_path));
-        await fs_rename(file.path, target.file_path);
+        if (req.query.overwrite === '0') {
+            is_taken = !await move_file_excl(file.path, target.file_path);
+        }
+        else {
+            await fs_mkdirp(fs_path_dirname(target.file_path));
+            await fs_rename(file.path, target.file_path);
+        }
     }
     catch (error) {
         await fs_rmf(file.path);
         throw error;
+    }
+    if (is_taken) {
+        await fs_rmf(file.path);
+        res.status(409).send('A file exists at the requested path');
+        return;
     }
 
     await file_meta_cache.remove_file_meta_cache(

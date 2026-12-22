@@ -199,6 +199,20 @@ describe('note file routes', function () {
         assert.equal(response.status, 404);
     });
 
+    it('makes a file with overwrite=0 only when its path is free', async function () {
+        const responses = await Promise.all(['one', 'two'].map(v => put_file('docs/a.txt?overwrite=0', v)));
+        assert.deepEqual(responses.map(v => v.status).sort(), [201, 409]);
+        assert.equal(await read_file('docs/a.txt'), responses[0].status === 201 ? 'one' : 'two');
+        assert.equal((await put_file('docs?overwrite=0', 'three')).status, 409);
+        assert.equal((await put_file('docs/a.txt', 'four')).status, 200);
+        assert.equal(await read_file('docs/a.txt'), 'four');
+        assert.deepEqual(await fs.readdir(path.join(root, 'temp-uploads')), []);
+    });
+
+    function read_file(relative) {
+        return fs.readFile(path.join(root, 'notes', '20260718_120000', 'files', relative), 'utf8');
+    }
+
     async function put_file(relative, contents) {
         const form = new FormData();
         form.append('file', new Blob([contents]), path.basename(relative));
