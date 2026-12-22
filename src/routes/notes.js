@@ -2,6 +2,7 @@ const Promise = require('bluebird');
 const UserFriendlyError = require('@vbarbarosh/node-helpers/src/errors/UserFriendlyError');
 const cache_api_notes = require('../helpers/cache_api_notes');
 const cache_api_notes_invalidate = require('../helpers/cache_api_notes_invalidate');
+const crypto = require('crypto');
 const file_meta_cache = require('../helpers/file_meta_cache');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_lstat = require('@vbarbarosh/node-helpers/src/fs_lstat');
@@ -16,6 +17,7 @@ const fs_read_utf8 = require('@vbarbarosh/node-helpers/src/fs_read_utf8');
 const fs_readdir = require('@vbarbarosh/node-helpers/src/fs_readdir');
 const fs_rename = require('@vbarbarosh/node-helpers/src/fs_rename');
 const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
+const fs_rmrf = require('@vbarbarosh/node-helpers/src/fs_rmrf');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const fs_write_over_file = require('../helpers/fs_write_over_file');
 const fs_write_unique_file = require('../helpers/fs_write_unique_file');
@@ -158,15 +160,77 @@ async function notes_create(req, res)
     const name = req.body.name;
     const body = `${req.body.body.toString().trim()}\n`;
 
-    const uid = now_fs();
-    const dir_name = uid;
-    const dir_path = `${req.user_dir}/notes/${dir_name}`;
-
-    await fs_mkdirp(dir_path);
-    await fs_write(`${dir_path}/README.md`, body);
+    const uid = await create_note_dir(req.user_dir, body);
     await cache_api_notes_invalidate(req);
 
-    res.status(201).json({uid, name, prefix: `/r/${dir_name}/`});
+    res.status(201).json({uid, name, prefix: `/r/${uid}/`});
+}
+
+// The folder comes into notes/ whole, with its text, so a list never meets half
+// a note. Its name is a second no other note has: two notes made at once never
+// share a folder.
+async function create_note_dir(user_dir, text)
+{
+    const notes_root = `${user_dir}/notes`;
+    const temp_dir = `${user_dir}/temp-uploads/${crypto.randomUUID()}`;
+
+    await fs_mkdirp(notes_root);
+    await fs_mkdirp(temp_dir);
+    try {
+        await fs_write(`${temp_dir}/README.md`, text);
+        const names = await fs_readdir(notes_root);
+        return await take_free_second(async function (uid) {
+            return !names.some(v => v.startsWith(uid)) && rename_dir_excl(temp_dir, `${notes_root}/${uid}`);
+        });
+    }
+    catch (error) {
+        await fs_rmrf(temp_dir);
+        throw error;
+    }
+}
+
+// Tries one second after another, from now on, until `take` returns true: the
+// name made of it was free and is taken. Returns that second.
+async function take_free_second(take)
+{
+    for (let ms = Date.now(); ; ms += 1000) {
+        const second = now_fs(new Date(ms));
+        if (await take(second)) {
+            return second;
+        }
+    }
+}
+
+// Returns whether the name was free. A folder with anything in it is never
+// replaced by a rename.
+async function rename_dir_excl(source_dir, target_dir)
+{
+    try {
+        await fs_rename(source_dir, target_dir);
+        return true;
+    }
+    catch (error) {
+        if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST') {
+            return false;
+        }
+        throw error;
+    }
+}
+
+// Returns whether the name was free.
+async function move_file_excl(source_file, target_file)
+{
+    await fs_mkdirp(fs_path_dirname(target_file));
+    try {
+        await fs_move_excl(source_file, target_file);
+        return true;
+    }
+    catch (error) {
+        if (error.code === 'EEXIST') {
+            return false;
+        }
+        throw error;
+    }
 }
 
 // POST /api/v1/notes/:note_uid/files | file=@/path/to/file
@@ -259,16 +323,9 @@ async function notes_file_move(req, res)
         return;
     }
 
-    await fs_mkdirp(fs_path_dirname(destination_file));
-    try {
-        await fs_move_excl(source.file_path, destination_file);
-    }
-    catch (error) {
-        if (error.code === 'EEXIST') {
-            res.status(409).send('Destination already exists');
-            return;
-        }
-        throw error;
+    if (!await move_file_excl(source.file_path, destination_file)) {
+        res.status(409).send('Destination already exists');
+        return;
     }
 
     const meta_root = `${req.user_dir}/notes.meta`;
@@ -309,8 +366,9 @@ async function notes_remove(req, res)
     const note_uid = await resolve_note_root_name(req.user_dir, req.params.note_uid);
 
     const meta_root = `${req.user_dir}/notes.meta`;
-    await fs_mkdirp(`${req.user_dir}/trash-bin`);
-    await fs_rename(`${req.user_dir}/notes/${note_uid}`, `${req.user_dir}/trash-bin/${now_fs()}-${note_uid}`);
+    const trash_root = `${req.user_dir}/trash-bin`;
+    await fs_mkdirp(trash_root);
+    await take_free_second(v => rename_dir_excl(`${req.user_dir}/notes/${note_uid}`, `${trash_root}/${v}-${note_uid}`));
     await file_meta_cache.remove_dir_meta_cache(meta_root, note_uid, `${req.user_dir}/thumbnails`);
     await cache_api_notes_invalidate(req, note_uid);
 
@@ -322,15 +380,14 @@ async function notes_remove_file(req, res)
 {
     const source = await resolve_note_file_target(req);
     const meta_root = `${req.user_dir}/notes.meta`;
-    const target = `${req.user_dir}/trash-bin/${now_fs()}-${source.note_uid}/files/${source.path}`;
+    const trash_root = `${req.user_dir}/trash-bin`;
 
     if (!await file_exists(source.file_path)) {
         res.status(404, 'File Not Found').send();
         return;
     }
 
-    await fs_mkdirp(fs_path_dirname(target));
-    await fs_rename(source.file_path, target);
+    await take_free_second(v => move_file_excl(source.file_path, `${trash_root}/${v}-${source.note_uid}/files/${source.path}`));
     await fs_prune_empty_dirs(source.files_root, fs_path_dirname(source.file_path));
     await file_meta_cache.remove_file_meta_cache(meta_root, `${source.note_uid}/files/${source.path}`, `${req.user_dir}/thumbnails`);
     await cache_api_notes_invalidate(req, source.note_uid);
@@ -435,9 +492,8 @@ function request_overwrite(req)
     return req.query?.overwrite === '1' || req.body?.overwrite === '1' || req.body?.overwrite === 1;
 }
 
-function now_fs()
+function now_fs(now = new Date())
 {
-    const now = new Date();
     return [
         now.getFullYear(),
         now.getMonth() + 1,

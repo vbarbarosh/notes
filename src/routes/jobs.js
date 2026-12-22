@@ -186,7 +186,7 @@ async function jobs_create(req, res)
 
     await ensure_jobs_dirs(req);
 
-    const uid = await next_job_uid(req, job_name);
+    const uid = await create_job_root(req, job_name);
     const job_root = fs_path_resolve(jobs_bucket_root(req, 'active'), uid);
     const now = new Date().toJSON();
     const status = {
@@ -398,7 +398,7 @@ async function jobs_create_terminal(req, res, note_root_name, note_root)
     bind_shutdown_hooks();
     await ensure_jobs_dirs(req);
 
-    const uid = await next_job_uid(req, 'terminal');
+    const uid = await create_job_root(req, 'terminal');
     const job_root = fs_path_resolve(jobs_bucket_root(req, 'active'), uid);
     const now = new Date().toJSON();
     const status = {
@@ -761,17 +761,33 @@ async function ensure_jobs_dirs(req)
     await Promise.all(['active', 'finished', 'failed', 'confirmed'].map(v => fs_mkdirp(jobs_bucket_root(req, v))));
 }
 
-async function next_job_uid(req, job_name)
+// Returns the uid of a new job, whose folder in active/ is made here: two jobs
+// started at the same moment never share one.
+async function create_job_root(req, job_name)
 {
     const base = `${now_fs()}-${job_name}`;
     for (let i = 0; ; ++i) {
         const uid = i ? `${base}-${i + 1}` : base;
-        const buckets = ['active', 'finished', 'failed', 'confirmed'];
-        const found = await Promise.all(buckets.map(v => fs_exists(fs_path_resolve(jobs_bucket_root(req, v), uid))));
-        const exists = found.some(Boolean);
-        if (!exists) {
+        const past_buckets = ['finished', 'failed', 'confirmed'];
+        const found = await Promise.all(past_buckets.map(v => fs_exists(fs_path_resolve(jobs_bucket_root(req, v), uid))));
+        if (!found.some(Boolean) && await mkdir_excl(fs_path_resolve(jobs_bucket_root(req, 'active'), uid))) {
             return uid;
         }
+    }
+}
+
+// Returns whether the name was free.
+async function mkdir_excl(dir)
+{
+    try {
+        await fs.promises.mkdir(dir);
+        return true;
+    }
+    catch (error) {
+        if (error.code === 'EEXIST') {
+            return false;
+        }
+        throw error;
     }
 }
 

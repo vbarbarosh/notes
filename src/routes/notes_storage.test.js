@@ -17,6 +17,32 @@ describe('notes on the disk', function () {
 
     afterEach(() => app.close());
 
+    it('gives notes made in one second a folder each', async function () {
+        const texts = ['one', 'two', 'three', 'four'];
+        const responses = await Promise.all(texts.map(v => app.send_json('POST', '/api/v1/notes', {body: v})));
+        const uids = await Promise.all(responses.map(v => v.json().then(vv => vv.uid)));
+
+        assert.equal(new Set(uids).size, texts.length);
+        assert.deepEqual(await Promise.all(uids.map(v => read_text(notes_root, v))), texts.map(v => `${v}\n`));
+        assert.deepEqual(await fs.readdir(path.join(app.user_dir, 'temp-uploads')), []);
+    });
+
+    it('keeps in the trash everything deleted within one second', async function () {
+        const files_root = path.join(notes_root, NOTE_UID, 'files');
+        for (const text of ['first', 'second']) {
+            await fs.mkdir(files_root, {recursive: true});
+            await fs.writeFile(path.join(files_root, 'a.txt'), text);
+            assert.equal((await app.send_json('DELETE', `/api/v1/notes/${NOTE_UID}/files/a.txt`)).status, 200);
+        }
+        assert.equal((await app.send_json('DELETE', `/api/v1/notes/${NOTE_UID}`)).status, 200);
+        assert.deepEqual(await fs.readdir(notes_root), []);
+
+        const trash_root = path.join(app.user_dir, 'trash-bin');
+        const names = (await fs.readdir(trash_root, {recursive: true})).filter(v => /a\.txt$|README\.md$/.test(v));
+        const texts = await Promise.all(names.map(v => fs.readFile(path.join(trash_root, v), 'utf8')));
+        assert.deepEqual(texts.sort(), ['Test note\n', 'first', 'second']);
+    });
+
     it('changes and deletes only the notes of the user', async function () {
         const others_root = path.join(app.user_dir, 'other', 'notes');
         await write_note(others_root, NOTE_UID, 'not yours\n');

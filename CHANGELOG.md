@@ -32,6 +32,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   are kept; some replaced others.
 
 - Opening a terminal no longer fails now and then with "An error occurred".
+- Notes made in the same second are notes of their own; they became one, with
+  the last text alone.
+
+- A note deleted right after one of its files goes at once; it stayed, with "An
+  error occurred".
 
 ## 1.1.0, 2026/12/22
 

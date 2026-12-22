@@ -29,14 +29,27 @@ describe('jobs routes', function () {
         assert.equal(response.status, 201);
         const {uid} = await response.json();
 
-        // Its folder comes here when it is over.
-        const finished_root = path.join(app.user_dir, 'jobs', 'finished');
-        while (!(await fs.readdir(finished_root)).includes(uid)) {
-            await new Promise(v => setTimeout(v, 50));
-        }
+        await wait_until_finished([uid]);
         const [job] = (await (await app.send_json('GET', '/api/v1/jobs')).json()).items;
         assert.deepEqual([job.uid, job.note_uid, job.status], [uid, NOTE_UID, 'finished']);
     });
+
+    it('gives jobs started at one moment a folder each', async function () {
+        const responses = await Promise.all([1, 2, 3].map(() => start_job(NOTE_UID)));
+        const uids = await Promise.all(responses.map(v => v.json().then(vv => vv.uid)));
+        assert.equal(new Set(uids).size, 3);
+        await wait_until_finished(uids);
+    });
+
+    // The folder of a job comes here when it is over.
+    async function wait_until_finished(uids) {
+        const finished_root = path.join(app.user_dir, 'jobs', 'finished');
+        let names = [];
+        while (!uids.every(v => names.includes(v))) {
+            await new Promise(v => setTimeout(v, 50));
+            names = await fs.readdir(finished_root);
+        }
+    }
 
     function start_job(note_uid) {
         return app.send_json('POST', '/api/v1/jobs/youtube-thumbnails', {note_uid});
