@@ -1037,6 +1037,12 @@ function format_mp3_time(seconds)
 }
 
 css`
+    /* The other panels of the corner stand clear of what has this anchor name. */
+    .mini-player,
+    .mini-player-restore {
+        anchor-name: --mini-player;
+    }
+
     .mini-player {
         position: fixed;
         right: 18px;

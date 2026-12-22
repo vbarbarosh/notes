@@ -670,17 +670,37 @@ body {
     color: #fff;
 }
 
+/* In the corner when the mini player leaves room below it, else above it or
+   beside it. */
 .youtube-player {
     position: fixed;
+    top: calc(anchor(--mini-player bottom, -10px) + 10px);
     right: 18px;
     bottom: 18px;
-    z-index: 220;
+    align-self: end;
+    z-index: 510;
+    position-try-fallbacks: --above-mini-player, --left-of-mini-player, --youtube-player-corner;
     width: min(380px, calc(100vw - 36px));
     overflow: hidden;
     border: 1px solid var(--color-line);
     border-radius: 8px;
     background: var(--color-surface);
     box-shadow: 0 16px 38px var(--color-shadow-player);
+}
+
+/* Below the theme button, which would cover the player's own ×. */
+@position-try --above-mini-player {
+    top: 60px;
+    bottom: calc(anchor(--mini-player top, 8px) + 10px);
+}
+
+@position-try --left-of-mini-player {
+    top: auto;
+    right: calc(anchor(--mini-player left, 8px) + 10px);
+}
+
+@position-try --youtube-player-corner {
+    top: auto;
 }
 
 .youtube-player-head {

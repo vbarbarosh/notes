@@ -65,9 +65,11 @@ const app = Vue.createApp({
                 <button type="button" v-on:click="open_youtube_source" title="Open on YouTube">↗</button>
                 <button type="button" v-on:click="youtube_player = null" title="Close">×</button>
             </div>
+            <!-- YouTube plays nothing (error 153) for a page that does not say where it is. -->
             <iframe
                 v-bind:src="youtube_player.embed_url"
                 title="YouTube player"
+                referrerpolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowfullscreen></iframe>
         </div>
