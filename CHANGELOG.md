@@ -44,6 +44,13 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - When the notes do not load, the page says why, with **Try again**; it stayed
   empty.
 
+- The sign-in page is never taken for a file. Once your session has ended, the
+  sandbox, the demo browser and the PDF page say so; they showed that page as
+  the file's text, and the next save wrote it over the file.
+
+- What you mark in a PDF while it cannot be saved is kept, and saved as soon as
+  it can be; it was lost without a word.
+
 - YouTube videos play from a note again, and stand clear of the music player.
 
 - A recording with sound and no picture is shown as a sound, not as a video.

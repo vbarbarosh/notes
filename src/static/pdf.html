@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="/js/theme.js"></script>
+<script src="/js/app-fetch.js"></script>
 <style>
   :root {
     color-scheme: light;
@@ -828,6 +829,7 @@
     letter-spacing: -0.02em;
     margin-bottom: 8px;
     color: var(--ink);
+    overflow-wrap: anywhere;
   }
   .placeholder p {
     font-family: 'JetBrains Mono', monospace;
@@ -1033,11 +1035,13 @@
     font-weight: 700;
   }
 
-  /* Transient toast for screenshot feedback */
+  /* Transient toast: a screenshot is taken, a save has failed */
   .shot-toast {
     position: fixed;
     bottom: 24px;
     left: 50%;
+    width: max-content;
+    max-width: min(90vw, 640px);
     transform: translateX(-50%) translateY(8px);
     background: var(--ink);
     color: var(--paper);
@@ -1142,8 +1146,8 @@
     <div class="canvas-area" id="canvasArea">
       <div class="placeholder" id="placeholder">
         <div class="placeholder-art"></div>
-        <h3>Select a document</h3>
-        <p>Drop or pick a file to begin</p>
+        <h3 id="placeholderTitle">Select a document</h3>
+        <p id="placeholderText">Drop or pick a file to begin</p>
       </div>
     </div>
 
@@ -1200,6 +1204,7 @@
 
   let files = [];
   let activeId = null;
+  let isLoadFailed = false; // the active PDF did not open: a click on it asks again
   let currentPdf = null;
   let currentScale = 1.3;
   let pageRefs = []; // { wrap, hlLayer, pageNum, page, viewport, rendered, ... }
@@ -1343,7 +1348,7 @@
   async function selectFile(id) {
     const file = files.find(f => f.id === id);
     if (!file) return;
-    if (id === activeId) return; // already active, no-op
+    if (id === activeId && !isLoadFailed) return; // already active, no-op
 
     // A drawing session never spans documents.
     activeDrawing = null;
@@ -1355,7 +1360,7 @@
       if (outgoing) {
         const view = computeCurrentView();
         if (view) outgoing.savedView = view;
-        flushSave(activeId);
+        flushSave(outgoing);
       }
     }
 
@@ -1381,6 +1386,7 @@
 
     const myToken = ++renderToken;
     suppressViewSave = true;
+    isLoadFailed = false;
 
     try {
       let pdf = pdfCacheGet(file.url);
@@ -1428,7 +1434,13 @@
       // Highlights get drawn as their pages render in
     } catch (err) {
       console.error('PDF load error:', err);
-      previewTitle.innerHTML = `<em>Error</em> · could not open ${escapeHtml(file.name)}`;
+      // The sign-in page is no broken PDF: ask which of the two it was.
+      const reason = await app_fetch(file.url, {method: 'HEAD'}).then(() => err, e => e);
+      if (myToken !== renderToken) {
+        return;
+      }
+      isLoadFailed = true;
+      showPlaceholder(`Could not open ${file.name}`, reason.is_signed_out ? reason.message : 'Click it again to retry');
     } finally {
       if (myToken === renderToken) {
         loadingOverlay.classList.remove('active');
@@ -1640,7 +1652,9 @@
     }
   }
 
-  function showPlaceholder() {
+  function showPlaceholder(title = 'Select a document', text = 'Drop or pick a file to begin') {
+    $('placeholderTitle').textContent = title;
+    $('placeholderText').textContent = text;
     if (pageObserver) { pageObserver.disconnect(); pageObserver = null; }
     canvasArea.querySelectorAll('.page-wrap').forEach(el => el.remove());
     pageRefs = [];
@@ -2388,18 +2402,22 @@
     }
   }
 
-  // Lightweight transient toast for screenshot feedback. Created on demand.
+  // Lightweight toast, created on demand. It goes by itself unless `stay` is set.
   let toastEl = null;
   let toastTimer = null;
-  function showToast(message) {
+  function showToast(message, {stay = false} = {}) {
     if (!toastEl) {
       toastEl = document.createElement('div');
       toastEl.className = 'shot-toast';
+      toastEl.setAttribute('role', 'status');
       document.body.appendChild(toastEl);
     }
     toastEl.textContent = message;
     toastEl.classList.add('visible');
     if (toastTimer) clearTimeout(toastTimer);
+    if (stay) {
+      return;
+    }
     toastTimer = setTimeout(() => {
       toastEl.classList.remove('visible');
     }, 1800);
@@ -3541,12 +3559,13 @@
     const apiBase = `/api/v1/notes/${encodeURIComponent(noteUid)}`;
     let note;
     try {
-      const res = await fetch(apiBase);
+      const res = await app_fetch(apiBase);
       if (!res.ok) throw new Error(`Note fetch failed: ${res.status}`);
       note = await res.json();
     } catch (err) {
       console.error('Could not load note:', err);
-      previewTitle && (previewTitle.innerHTML = `<em>Error</em> · could not load note ${escapeHtml(noteUid)}`);
+      emptyState.textContent = 'The note did not load.';
+      showPlaceholder(`Could not load note ${noteUid}`, err.is_signed_out ? err.message : 'Load the page again to retry');
       return;
     }
 
@@ -3619,7 +3638,7 @@
   async function fetchSession(noteUid) {
     const url = `/r/${encodeURIComponent(noteUid)}/files/${sessionPathFor().split('/').map(encodeURIComponent).join('/')}`;
     try {
-      const res = await fetch(url);
+      const res = await app_fetch(url);
       if (!res.ok) return null;
       return await res.json();
     } catch (e) {
@@ -3634,7 +3653,7 @@
     const fd = new FormData();
     fd.append('file', blob, sessionPathFor());
     try {
-      await fetch(`/api/v1/notes/${encodeURIComponent(noteUid)}/files?overwrite=1`, {
+      await app_fetch(`/api/v1/notes/${encodeURIComponent(noteUid)}/files?overwrite=1`, {
         method: 'POST',
         body: fd
       });
@@ -3647,7 +3666,7 @@
     const url = `/r/${encodeURIComponent(noteUid)}/files/${bookmarksPathFor(pdfPath).split('/').map(encodeURIComponent).join('/')}`;
     const empty = { bookmarks: [], view: null };
     try {
-      const res = await fetch(url);
+      const res = await app_fetch(url);
       if (!res.ok) return empty; // 404 = no saved data yet
       const data = await res.json();
       if (!data || !Array.isArray(data.bookmarks)) return empty;
@@ -3730,36 +3749,46 @@
     fd.append('file', blob, bookmarksPathFor(path));
 
     try {
-      const res = await fetch(`/api/v1/notes/${encodeURIComponent(noteUid)}/files?overwrite=1`, {
+      const res = await app_fetch(`/api/v1/notes/${encodeURIComponent(noteUid)}/files?overwrite=1`, {
         method: 'POST',
         body: fd
       });
-      if (!res.ok) console.warn('Bookmark save failed:', res.status);
+      if (!res.ok) {
+        throw new Error(`Bookmark save failed: ${res.status}`);
+      }
     } catch (e) {
       console.warn('Bookmark save error:', e);
+      unsaved.add(file);
+      showToast(e.is_signed_out ? 'Not saved: you are signed out. Sign in in another tab, then it is saved by itself' : 'Not saved, trying again', {stay: true});
+      if (!saveTimers.has(file)) {
+        scheduleSave(file, SAVE_RETRY_MS);
+      }
+      return;
+    }
+    if (unsaved.delete(file) && !unsaved.size) {
+      showToast('Saved');
     }
   }
 
-  // Debounced save per file
-  const saveTimers = new Map();
-  function scheduleSave(fileId) {
-    if (saveTimers.has(fileId)) clearTimeout(saveTimers.get(fileId));
-    const t = setTimeout(() => {
-      saveTimers.delete(fileId);
-      const file = files.find(f => f.id === fileId);
-      if (file) saveBookmarks(file);
-    }, 600);
-    saveTimers.set(fileId, t);
+  // Debounced save per file. One that failed is tried again till it goes through,
+  // for a file taken off the list too: its marks belong to the note.
+  const SAVE_RETRY_MS = 5000;
+  const saveTimers = new Map(); // file → the timer of its save
+  const unsaved = new Set(); // files whose last save failed
+  function scheduleSave(file, ms = 600) {
+    clearTimeout(saveTimers.get(file));
+    saveTimers.set(file, setTimeout(flushSave, ms, file));
   }
 
   // Force any pending save for a file to fire NOW (cancels its timer first).
   // Called when switching away from a PDF so the server stays in sync.
-  function flushSave(fileId) {
-    if (!saveTimers.has(fileId)) return;
-    clearTimeout(saveTimers.get(fileId));
-    saveTimers.delete(fileId);
-    const file = files.find(f => f.id === fileId);
-    if (file) saveBookmarks(file);
+  function flushSave(file) {
+    if (!saveTimers.has(file)) {
+      return;
+    }
+    clearTimeout(saveTimers.get(file));
+    saveTimers.delete(file);
+    saveBookmarks(file);
   }
 
   // Capture the current view into file.savedView synchronously.
@@ -3778,20 +3807,15 @@
   window.__pdfvault_bookmarksChanged = function () {
     if (!activeId) return;
     captureCurrentView();
-    scheduleSave(activeId);
+    scheduleSave(files.find(f => f.id === activeId));
   };
 
   // Flush any pending saves before unload
   window.addEventListener('pagehide', () => {
-    for (const [fileId, t] of saveTimers) {
-      clearTimeout(t);
-      const file = files.find(f => f.id === fileId);
-      if (file) {
-        // Synchronous-ish: fire-and-forget; the browser will flush in-flight requests
-        saveBookmarks(file);
-      }
+    // Synchronous-ish: fire-and-forget; the browser will flush in-flight requests
+    for (const file of [...saveTimers.keys()]) {
+      flushSave(file);
     }
-    saveTimers.clear();
   });
 
   // Read ?note=... from the URL on startup

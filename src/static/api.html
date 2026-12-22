@@ -432,6 +432,7 @@
   .theme-switch-fixed { top: 16px; right: 24px; }
 </style>
 <script src="/js/theme.js"></script>
+<script src="/js/app-fetch.js"></script>
 </head>
 <body>
 <div class="app">
@@ -1363,7 +1364,7 @@ async function api_request(method, url, options = {})
 
   let response;
   try {
-    response = await fetch(url, {method, headers, body});
+    response = await app_fetch(url, {method, headers, body});
   }
   catch (error) {
     const activity = add_activity({
@@ -1373,7 +1374,7 @@ async function api_request(method, url, options = {})
       method,
       ok: false,
       request: request_text,
-      status: 'Network error',
+      status: error.is_signed_out ? 'Signed out' : 'Network error',
       url,
     });
     select_activity(activity);

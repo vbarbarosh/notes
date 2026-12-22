@@ -153,6 +153,11 @@ treats the note-root `README.md` as the note body and demonstrates listing,
 uploading, editing, moving, and deleting files below `files/`. Uploads above
 50 MB automatically use the chunked multipart upload API.
 
+Once the session has ended, the sign-in proxy answers with a redirect to its own
+page, and `fetch` gives that page as if it were the file. Load
+`/js/app-fetch.js` and use `app_fetch(url, options)` instead: it throws then,
+with `is_signed_out` set, so the page is never saved over a file.
+
 ## Store app state in a note
 
 Apps may store their settings and other private state under `apps/<app-name>/*`

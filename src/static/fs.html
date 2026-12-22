@@ -14,6 +14,7 @@
   try{ if(!localStorage.getItem('theme')){ var t=localStorage.getItem('codesandbox_theme'); if(t==='light'||t==='dark') localStorage.setItem('theme', t); } }catch(e){}
 </script>
 <script src="/js/theme.js"></script>
+<script src="/js/app-fetch.js"></script>
 
 <style>
   *{box-sizing:border-box}
@@ -347,7 +348,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function noteFileUrl(path){ return '/api/v1/notes/' + NOTE + '/files/' + encodePath(path); }
   function noteReadUrl(path){ return '/r/' + NOTE + '/files/' + encodePath(path); }
   function noteHasKeys(o){ for(var k in o) return true; return false; }
-  function noteError(e){ if(!noteErrShown){ noteErrShown = true; showToast('Could not save to note (' + (e && e.message || e) + ')'); } }
+  function noteError(e){ if(!noteErrShown){ noteErrShown = true; showToast('Could not save to note (' + (e && e.message || e) + ')', true); } }
   function noteDiff(){
     var out = {}, k;
     for(k in NOTE_DEFAULTS){
@@ -364,7 +365,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     noteSettingsBusy = true;
     var fd = new FormData();
     fd.append('file', new Blob([JSON.stringify(diff, null, 4)], {type:'application/json'}), 'settings.json');
-    fetch(noteFileUrl(NOTE_SETTINGS_PATH), {method:'PUT', body:fd})
+    app_fetch(noteFileUrl(NOTE_SETTINGS_PATH), {method:'PUT', body:fd})
       .then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); noteSettingsExists = true; })
       .catch(noteError)
       .then(function(){ noteSettingsBusy = false; if(noteSettingsQueued){ noteSettingsQueued = false; notePushSettings(); } });
@@ -398,10 +399,10 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
         return;
       }
       var o = ops[i++], req;
-      if(o.op === 'del') req = fetch(noteFileUrl(o.path), {method:'DELETE'});
-      else if(o.op === 'move') req = fetch(noteFileUrl(o.from), {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:o.to})});
-      else if(o.op === 'body') req = fetch('/api/v1/notes/' + NOTE, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({body:o.f.content})});
-      else { var fd = new FormData(); fd.append('file', noteFileBlob(o.f), o.f.name); req = fetch(noteFileUrl(o.path), {method:'PUT', body:fd}); }
+      if(o.op === 'del') req = app_fetch(noteFileUrl(o.path), {method:'DELETE'});
+      else if(o.op === 'move') req = app_fetch(noteFileUrl(o.from), {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:o.to})});
+      else if(o.op === 'body') req = app_fetch('/api/v1/notes/' + NOTE, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({body:o.f.content})});
+      else { var fd = new FormData(); fd.append('file', noteFileBlob(o.f), o.f.name); req = app_fetch(noteFileUrl(o.path), {method:'PUT', body:fd}); }
       req.then(function(r){
         if(!r.ok && !(o.op === 'del' && r.status === 404)) throw new Error('HTTP ' + r.status);
         if(o.op === 'del') delete noteIndex[o.id];
@@ -459,7 +460,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   function noteFetchContent(f){
     var url = f._system ? ('/r/' + NOTE + '/' + encodePath(f._path)) : noteReadUrl(f._path);
-    fetch(url, {cache:'no-store'}).then(function(r){
+    app_fetch(url, {cache:'no-store'}).then(function(r){
       if(f._system && r.status===404) return '';
       if(!r.ok) throw new Error('HTTP ' + r.status);
       return f.binary ? r.blob().then(blobToDataURL) : r.text();
@@ -472,18 +473,18 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
         clearTimeout(noteAssetPvTimer);
         noteAssetPvTimer = setTimeout(function(){ var af=activeFile(); if(af && !af._pending && !af._error) updatePreview(); }, 300);
       }
-    }, function(){
+    }, function(error){
       delete f._pending;
-      f._error = true;
+      f._error = error.is_signed_out ? error.message : 'Could not load this file from the note';
       if(S.activeId === f.id){ loadActiveIntoEditor(); updatePreview(); }
     });
   }
   function noteBoot(){
-    var listing = fetch('/api/v1/notes/' + NOTE + '/files', {cache:'no-store'}).then(function(r){
+    var listing = app_fetch('/api/v1/notes/' + NOTE + '/files', {cache:'no-store'}).then(function(r){
       if(!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     });
-    var settings = fetch(noteReadUrl(NOTE_SETTINGS_PATH), {cache:'no-store'}).then(function(r){
+    var settings = app_fetch(noteReadUrl(NOTE_SETTINGS_PATH), {cache:'no-store'}).then(function(r){
       if(!r.ok) return null; /* optional file */
       noteSettingsExists = true;
       return r.json().then(function(s){ return (s && typeof s === 'object') ? s : null; }, function(){ return null; });
@@ -501,11 +502,11 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       initState(s);
       boot();
       S.files.forEach(function(f){ noteFetchContent(f); });
-    }).catch(function(){
+    }).catch(function(error){
       noteBlocked = true;
       initState({ files:[], folders:[], trash:[], search:'', activeId:null, title:'Sandbox', theme:'dark', sidebarW:248, editorPct:0.5, consoleOpen:false, sidebarHidden:false, jsonMode:'tree', viewState:{}, templates:{} });
       boot();
-      showToast('Could not load the note \u2014 check the ?note id');
+      showToast(error.is_signed_out ? error.message : 'Could not load the note \u2014 check the ?note id', true);
     });
   }
   var uid = function(){ return Math.random().toString(36).slice(2,9); };
@@ -934,7 +935,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
 
   /* ---------- paste from clipboard: drop pasted files next to the active md/mdx/html and insert a reference ---------- */
   var toastTimer=null;
-  function showToast(msg){ var t=document.getElementById('toast'); if(!t) return; t.innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg><span>'+esc(msg)+'</span>'; t.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove('show'); }, 1900); }
+  function showToast(msg, failed){ var t=document.getElementById('toast'); if(!t) return; t.innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + (failed ? 'M12 4v10M12 19h.01' : 'M20 6 9 17l-5-5') + '"></path></svg><span>'+esc(msg)+'</span>'; t.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove('show'); }, failed ? 8000 : 1900); }
   function isDocFile(f){ return !!(f && !f.binary && (isMarkdown(f.name)||isMdx(f.name)||/\.html?$/i.test(f.name))); }
   function extForMime(mime, type){
     var m=(mime||type||'').toLowerCase();
@@ -1236,7 +1237,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(f && (f._pending || f._error)){
       previewShownId=null; showFrame('preview');
       var lbg = S.theme==='dark' ? '#0d1014' : '#fff';
-      document.getElementById('preview').srcdoc = '<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;color:'+(f._error?'#ef4444':'#9aa3b2')+';background:'+lbg+'">'+(f._error?'Could not load this file from the note':'Loading\u2026')+'</body>';
+      document.getElementById('preview').srcdoc = '<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;place-items:center;padding:0 24px;box-sizing:border-box;text-align:center;font-family:system-ui,sans-serif;color:'+(f._error?'#ef4444':'#9aa3b2')+';background:'+lbg+'">'+(f._error?esc(f._error):'Loading\u2026')+'</body>';
       renderConsole(); return;
     }
     if(f && isDrawio(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('drawio'); drawioLoad(f); renderConsole(); return; }
@@ -1275,7 +1276,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   /* ---------- file/folder ops ---------- */
   function captureViewState(){ if(cm && S.activeId){ var af=activeFile(); if(af&&(af.binary||previewOnly(af))) return; try{ var vso=(viewState[S.activeId]=viewState[S.activeId]||{}); vso.cursor=cm.getCursor(); vso.scroll=cm.getScrollInfo(); save(); }catch(e){} } }
   function capturePreviewScroll(){ try{ if(previewShownId!=null){ var ifr=document.getElementById('preview'); var w=ifr&&ifr.contentWindow; if(w){ (viewState[previewShownId]=viewState[previewShownId]||{}).pv={x:w.scrollX||0,y:w.scrollY||0}; } } }catch(e){} }
-  function selectFile(id){ if(id===S.activeId) return; captureViewState(); S.activeId=id; headerRenaming=false; var nf=fileById(id); if(NOTE && nf && nf._error){ delete nf._error; nf._pending=true; noteFetchContent(nf); } save(); loadActiveIntoEditor(); updatePreview(); renderAll(); var af=activeFile(); if(cm && af && !af.binary && !previewOnly(af)){ setTimeout(function(){ cm.refresh(); cm.focus(); },0); } }
+  function selectFile(id){ if(id === S.activeId && !(fileById(id) || {})._error) return; captureViewState(); S.activeId=id; headerRenaming=false; var nf=fileById(id); if(NOTE && nf && nf._error){ delete nf._error; nf._pending=true; noteFetchContent(nf); } save(); loadActiveIntoEditor(); updatePreview(); renderAll(); var af=activeFile(); if(cm && af && !af.binary && !previewOnly(af)){ setTimeout(function(){ cm.refresh(); cm.focus(); },0); } }
   function currentFolderId(){
     var af=activeFile();
     return af ? (af.folderId||null) : null;

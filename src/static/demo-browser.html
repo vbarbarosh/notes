@@ -211,6 +211,7 @@
   .theme-switch-fixed { top: 16px; right: 22px; }
 </style>
 <script src="/js/theme.js"></script>
+<script src="/js/app-fetch.js"></script>
 </head>
 <body>
 <div class="app">
@@ -364,6 +365,7 @@ async function load_notes()
   }
   catch (error) {
     show_error(error);
+    render_failed_notes(error);
   }
   finally {
     set_busy(elements.refresh_note, false, 'Refresh');
@@ -599,7 +601,7 @@ async function select_file(file)
   render_tree();
   set_loading(true, `Loading ${file.path}…`);
   try {
-    const response = await fetch(file.url);
+    const response = await app_fetch(file.url);
     if (!response.ok) {
       throw new Error(`Could not load file: ${response.status}`);
     }
@@ -626,7 +628,7 @@ async function select_file(file)
   catch (error) {
     if (selection_token === state.selection_token) {
       show_error(error);
-      show_viewer_message('The file could not be loaded.');
+      show_viewer_message(error.is_signed_out ? error.message : 'The file could not be loaded.');
     }
   }
   finally {
@@ -950,7 +952,7 @@ async function api_request(method, url, options = {})
   else if (options.form) {
     body = options.form;
   }
-  const response = await fetch(url, {method, headers, body});
+  const response = await app_fetch(url, {method, headers, body});
   if (!response.ok) {
     const message = await response.text();
     throw new Error(message || `${response.status} ${response.statusText}`);
@@ -1050,6 +1052,15 @@ function confirm_discard_changes(message)
   return !is_dirty() || confirm(message);
 }
 
+function render_failed_notes(error)
+{
+  const message = document.createElement('div');
+  message.className = 'tree-empty';
+  message.textContent = error.is_signed_out ? error.message : 'Press Refresh to try again';
+  elements.note_select.replaceChildren(new Option('The notes did not load', ''));
+  elements.tree.replaceChildren(message);
+}
+
 function render_empty_notes()
 {
   state.note = null;
@@ -1101,18 +1112,18 @@ function revoke_preview()
 }
 
 let toast_timer;
-function show_toast(message)
+function show_toast(message, ms = 2800)
 {
   clearTimeout(toast_timer);
   elements.toast.textContent = message;
   elements.toast.classList.remove('hidden');
-  toast_timer = setTimeout(function () { elements.toast.classList.add('hidden'); }, 2800);
+  toast_timer = setTimeout(function () { elements.toast.classList.add('hidden'); }, ms);
 }
 
 function show_error(error)
 {
   console.error(error);
-  show_toast(error.message || String(error));
+  show_toast(error.message || String(error), 8000);
 }
 
 init();
