@@ -13,6 +13,7 @@ async function test_server(routes, {user_uid = null} = {})
     const app = express();
     app.use(body_parser.json());
     app.use(function (req, res, next) {
+        req.log = function () {};
         req.user_dir = user_dir;
         req.user_uid = user_uid;
         next();

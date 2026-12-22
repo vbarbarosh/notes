@@ -49,6 +49,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - In a window as wide as half a screen the list at the side no longer covers the
   beginning of every line of your notes.
 
+- A stray file among the notes no longer empties the page, nor does a file whose
+  name has a backslash: the notes are listed without what cannot be read.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

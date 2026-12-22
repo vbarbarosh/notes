@@ -43,6 +43,47 @@ describe('notes on the disk', function () {
         assert.deepEqual(texts.sort(), ['Test note\n', 'first', 'second']);
     });
 
+    it('shows the other notes when one entry can not be read', async function () {
+        await write_note(notes_root, '20260719_120000', 'Second note\n');
+        await fs.writeFile(path.join(notes_root, '.DS_Store'), 'x');
+        await fs.writeFile(path.join(notes_root, 'stray.txt'), 'x');
+        await fs.mkdir(path.join(notes_root, 'not a note'));
+        await fs.mkdir(path.join(notes_root, '20260720_120000'));
+        await fs.writeFile(path.join(notes_root, '20260719_120000', 'files'), 'not a folder');
+        const files_dir = path.join(notes_root, NOTE_UID, 'files');
+        await fs.mkdir(files_dir);
+        await fs.writeFile(path.join(files_dir, 'a.txt'), 'x');
+        await fs.writeFile(path.join(files_dir, 'back\\slash.txt'), 'x');
+        await fs.symlink('/nowhere', path.join(files_dir, 'link'));
+
+        const response = await app.send_json('GET', '/api/v1/notes');
+        assert.equal(response.status, 200);
+        const {items} = await response.json();
+        assert.deepEqual(items.map(v => [v.uid, v.body]), [
+            ['20260720_120000', ''],
+            ['20260719_120000', 'Second note\n'],
+            [NOTE_UID, 'Test note\n'],
+        ]);
+        assert.deepEqual(items[2].files.map(v => v.path), ['a.txt']);
+    });
+
+    it('saves the text of a note which has lost its README.md', async function () {
+        await fs.mkdir(path.join(notes_root, '20260720_120000'));
+        await fs.mkdir(path.join(notes_root, 'not a note'));
+
+        assert.equal((await app.send_json('PATCH', '/api/v1/notes/20260720_120000', {body: 'typed'})).status, 204);
+        assert.equal(await read_text(notes_root, '20260720_120000'), 'typed\n');
+        assert.equal((await app.send_json('PATCH', '/api/v1/notes/not%20a%20note', {body: 'typed'})).status, 404);
+    });
+
+    it('stores a file with a backslash in its name, and lists it', async function () {
+        const response = await app.send_file('POST', `/api/v1/notes/${NOTE_UID}/files`, 'file', 'folder\\file.txt', 'x');
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).path, 'folder_file.txt');
+        const {items} = await (await app.send_json('GET', '/api/v1/notes')).json();
+        assert.deepEqual(items[0].files.map(v => v.path), ['folder_file.txt']);
+    });
+
     it('changes and deletes only the notes of the user', async function () {
         const others_root = path.join(app.user_dir, 'other', 'notes');
         await write_note(others_root, NOTE_UID, 'not yours\n');

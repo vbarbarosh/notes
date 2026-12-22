@@ -3,6 +3,7 @@ const fs_move_excl = require('./fs_move_excl');
 const fs_path_safe_resolve = require('./fs_path_safe_resolve');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const path = require('path');
+const path_from_upload_name = require('./path_from_upload_name');
 
 async function fs_write_unique_file(root, file)
 {
@@ -37,7 +38,7 @@ async function fs_write_unique_file_buf(root, relative, buffer)
 // same name both find it free, and the second would replace the first.
 async function with_unique_path(root, relative, write)
 {
-    const file_path = fs_path_safe_resolve(root, relative);
+    const file_path = fs_path_safe_resolve(root, path_from_upload_name(relative));
     const parsed = path.parse(file_path);
 
     await fs_mkdirp(parsed.dir);

@@ -101,10 +101,33 @@ async function read_notes_list(req)
     if (!await fs_exists(d)) {
         await fs_mkdirp(d);
     }
-    const names = await fs_readdir(d);
-    const items = await Promise.all(names.map(v => cache_api_notes(req, v, () => read_note(req, v))));
+    const names = (await fs_readdir(d)).filter(v => !v.startsWith('.'));
+    const items = (await Promise.all(names.map(v => read_note_or_null(req, v)))).filter(Boolean);
 
     return {items: items.sort((b, a) => fcmp_strings_ascii(a.uid, b.uid))};
+}
+
+// One entry which can not be read, such as a stray file in notes/, must not hide
+// all the others.
+async function read_note_or_null(req, note_root_name)
+{
+    try {
+        return await cache_api_notes(req, note_root_name, () => read_note(req, note_root_name));
+    }
+    catch (error) {
+        return skip_entry(req, note_root_name, error);
+    }
+}
+
+// Leaves out an entry for a fault of its own. When the server is out of file
+// handles any entry would fail, and a list without it would be kept.
+function skip_entry(req, name, error)
+{
+    if (error.code === 'EMFILE' || error.code === 'ENFILE') {
+        throw error;
+    }
+    req.log(`[entry_skipped] name=${JSON.stringify(name)} error=${JSON.stringify(error.message)}`);
+    return null;
 }
 
 // GET /api/v1/notes/:note_uid
@@ -351,7 +374,7 @@ async function notes_update(req, res)
 
     const d = `${req.user_dir}/notes/${note_uid}`;
 
-    if (!await fs_exists(`${d}/README.md`)) {
+    if (!is_note_root_name(note_uid) && !await fs_exists(`${d}/README.md`)) {
         res.status(404).send('Note not found');
         return;
     }
@@ -452,6 +475,8 @@ async function read_note(req, note_root_name)
                 path,
                 lstat,
             }));
+        }, function (error, path) {
+            skip_entry(req, `${note_root_name}/files/${path}`, error);
         });
     }
     files.sort(function (a, b) {
@@ -461,7 +486,7 @@ async function read_note(req, note_root_name)
     return {
         uid: note_root_name.slice(0, i),
         name: note_root_name.slice(i + 1),
-        body: await fs_read_utf8(`${d}/${note_root_name}/README.md`),
+        body: await read_note_text(d, note_root_name),
         prefix: `/r/${note_root_name}/`,
         files,
         created_at: lstat.birthtime,
@@ -469,21 +494,53 @@ async function read_note(req, note_root_name)
     };
 }
 
-async function fs_walk(root, callback)
+// A note without its README.md is a note with an empty text: its files are
+// still there to be opened. Any other folder without one is not a note, and a
+// note deleted meanwhile is gone with its folder.
+async function read_note_text(notes_root, note_root_name)
+{
+    const d = `${notes_root}/${note_root_name}`;
+    try {
+        return await fs_read_utf8(`${d}/README.md`);
+    }
+    catch (error) {
+        if (error.code === 'ENOENT' && is_note_root_name(note_root_name) && await fs_exists(d)) {
+            return '';
+        }
+        throw error;
+    }
+}
+
+// Whether the folder is named as the app names a note: the second it was made
+// in, with or without a name after it.
+function is_note_root_name(name)
+{
+    return /^\d{8}_\d{6}(?:-|$)/.test(name);
+}
+
+// Gives every file under `root` to `callback`. An entry which can not be read,
+// such as a link to nowhere, a name in an old encoding or a file deleted
+// meanwhile, goes to `on_error`, and the others follow.
+async function fs_walk(root, callback, on_error)
 {
     const lifo = [];
     lifo.push('');
     while (lifo.length > 0) {
         const name1 = lifo.pop();
-        const lstat = await fs_lstat(`${root}/${name1}`);
-        if (lstat.isDirectory()) {
-            const names = await fs_readdir(`${root}/${name1}`);
-            for (const name2 of names) {
-                lifo.push(`${name1}/${name2}`);
+        try {
+            const lstat = await fs_lstat(`${root}/${name1}`);
+            if (lstat.isDirectory()) {
+                const names = await fs_readdir(`${root}/${name1}`);
+                for (const name2 of names) {
+                    lifo.push(`${name1}/${name2}`);
+                }
+            }
+            else {
+                await callback(lstat, name1.slice(1));
             }
         }
-        else {
-            await callback(lstat, name1.slice(1));
+        catch (error) {
+            on_error(error, name1.slice(1));
         }
     }
 }
