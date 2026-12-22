@@ -51,6 +51,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - What you mark in a PDF while it cannot be saved is kept, and saved as soon as
   it can be; it was lost without a word.
 
+- Edit on another note leaves the first one open, with what you typed there; it
+  was dropped. Edit pressed twice on one note keeps the text too.
+
 - YouTube videos play from a note again, and stand clear of the music player.
 
 - A recording with sound and no picture is shown as a sound, not as a video.

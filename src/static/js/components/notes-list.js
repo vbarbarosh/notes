@@ -11,7 +11,7 @@ app.component('notes-list', {
     },
     template: `
         <note-card v-for="note in visible_notes"
-                   v-bind:key="note.uid"
+                   v-bind:key="(note.key || note.uid)"
                    v-bind:ref="card => note_refs[note.uid] = card"
                    v-bind:note="note"
                    v-bind="$attrs" />

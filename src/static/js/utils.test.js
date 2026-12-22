@@ -47,6 +47,51 @@ describe('note_label', function () {
     });
 });
 
+describe('scroll_anchor_hold', function () {
+    it('keeps the text being typed where it was', function () {
+        const field = make_elem(400, 480);
+        assert.equal(scrolled_after([make_elem(200, 390), make_elem(395, 700)], field, () => field.move(131)), 131);
+    });
+    it('keeps the note in the middle when nothing is typed, or it is typed out of sight', function () {
+        const cards = [make_elem(-300, 100), make_elem(110, 700), make_elem(710, 1000)];
+        assert.equal(scrolled_after(cards, null, () => cards[1].move(-48)), -48);
+        assert.equal(scrolled_after(cards, make_elem(-900, -800), () => cards[1].move(131)), 131);
+    });
+    it('leaves the page alone when there is nothing to keep', function () {
+        const card = make_elem(110, 460);
+        assert.equal(scrolled_after([card], null, () => card.isConnected = false), 0);
+        assert.equal(scrolled_after([], null, () => null), 0);
+    });
+});
+
+// How far the page scrolls by itself when `change` is made to it. Its window is 900 high.
+function scrolled_after(cards, field, change)
+{
+    let out = 0;
+    let frame;
+    page.document = {querySelector: () => field, querySelectorAll: () => cards};
+    page.window = {innerHeight: 900, scrollBy: (x, y) => out += y};
+    page.requestAnimationFrame = function (fn) {
+        frame = fn;
+    };
+    page.scroll_anchor_hold();
+    change();
+    frame();
+    return out;
+}
+
+function make_elem(top, bottom)
+{
+    return {
+        isConnected: true,
+        getBoundingClientRect: () => ({top, bottom}),
+        move: function (dy) {
+            top += dy;
+            bottom += dy;
+        },
+    };
+}
+
 // A `fetch` that gives `answer`, whatever it is asked.
 function make_fetch(answer)
 {

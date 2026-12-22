@@ -37,7 +37,7 @@ const app = Vue.createApp({
             <note-card
                 v-bind:note="note"
                 v-bind:jobs="jobs"
-                v-bind:editing="editing_note"
+                v-bind:editing="editing_notes"
                 v-bind:hovered-note-uid="mouseover_note_uid"
                 v-bind:hovered-file-path="mouseover_file_path"
                 v-bind:playing-youtube-id="youtube_player?.id"
@@ -86,7 +86,7 @@ const app = Vue.createApp({
         return {
             ready: false,
             note: null,
-            editing_note: null,
+            editing_notes: new Map(), // uid → {body}, the text being typed
             mouseover_note_uid: null,
             mouseover_file_path: null,
             youtube_player: null,
@@ -179,12 +179,14 @@ const app = Vue.createApp({
             localStorage.setItem(LINK_FOCUS_STORAGE_KEY, note.uid);
             window.location.href = '/';
         },
-        edit_note: async function (note) {
-            this.editing_note = JSON.parse(JSON.stringify(note));
+        // A note that is being edited already keeps what is typed in it.
+        edit_note: function ({uid, body}) {
+            if (!this.editing_notes.has(uid)) {
+                this.editing_notes.set(uid, {body});
+            }
         },
-        save_note_edit: function () {
-            const {uid, body} = this.editing_note;
-            return this.save_note(uid, body);
+        save_note_edit: function ({uid}) {
+            return this.save_note(uid, this.editing_notes.get(uid).body);
         },
         save_note: async function (uid, body) {
             const key = 'save';
@@ -197,13 +199,13 @@ const app = Vue.createApp({
                 return;
             }
             // What was typed since the click is not saved: the editor stays for it.
-            if (this.editing_note?.body === body) {
-                this.editing_note = null;
+            if (this.editing_notes.get(uid)?.body === body) {
+                this.editing_notes.delete(uid);
             }
             this.refresh();
         },
-        cancel_note_edit: async function () {
-            this.editing_note = null;
+        cancel_note_edit: function ({uid}) {
+            this.editing_notes.delete(uid);
         },
         remove_note: async function (note) {
             const key = 'remove';

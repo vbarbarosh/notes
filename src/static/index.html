@@ -193,7 +193,7 @@ const app = Vue.createApp({
                         v-bind:notes="filtered_notes"
                         v-bind:jobs="jobs"
                         v-bind:active-uid="active_note?.uid"
-                        v-bind:editing="editing_note"
+                        v-bind:editing="editing_notes"
                         v-bind:selected-tags="selected_tags"
                         v-bind:excluded-tags="excluded_tags"
                         v-bind:hovered-note-uid="mouseover_note_uid"
@@ -256,7 +256,7 @@ const app = Vue.createApp({
         return {
             new_body: '',
             active_note: null,
-            editing_note: null,
+            editing_notes: new Map(), // uid → {body, failure_key}, the texts being typed
             mouseover_note_uid: null,
             mouseover_file_path: null,
             notes: [],
@@ -552,12 +552,20 @@ const app = Vue.createApp({
                 if (!local) {
                     return note;
                 }
-                if (local.pending_update_revision || local.pending_create || this.editing_note?.uid === note.uid) {
+                if (local.pending_update_revision || local.pending_create || this.editing_notes.has(note.uid)) {
                     return this.note_without_pending_file_removals(local);
                 }
                 return note;
             });
-            return [...pending, ...merged];
+            const out = [...pending, ...merged];
+            // A note being edited stays where it is, even when another device has
+            // removed it: the text typed into it is nowhere else.
+            for (const [i, note] of this.notes.entries()) {
+                if (this.editing_notes.has(note.uid) && !note.pending_create && !backend_uids.has(note.uid)) {
+                    out.splice(i, 0, note);
+                }
+            }
+            return out;
         },
         file_removal_key: function (note_uid, path) {
             return JSON.stringify([note_uid, path]);
@@ -619,7 +627,6 @@ const app = Vue.createApp({
         },
         reset: function () {
             this.new_body = '';
-            this.editing_note = null;
         },
         optimistic_note: function ({uid, body, files = [], pending_create = false}) {
             const now = new Date().toISOString();
@@ -648,8 +655,14 @@ const app = Vue.createApp({
             }
         },
         note_create_done: function ({uid, note_uid, body, files = [], pending_create = false}) {
-            const note = this.optimistic_note({uid: note_uid, body, files, pending_create});
+            // The same `key` keeps its card on the page: a text may be typed there already.
+            const note = {...this.optimistic_note({uid: note_uid, body, files, pending_create}), key: uid};
             this.notes = this.notes.map(v => v.uid === uid ? note : v);
+            const editor = this.editing_notes.get(uid);
+            if (editor) {
+                this.editing_notes.delete(uid);
+                this.editing_notes.set(note_uid, editor);
+            }
         },
         // The files that were still uploading when their note was sent.
         note_files_done: function ({note_uid, files}) {
@@ -770,8 +783,11 @@ const app = Vue.createApp({
             await this.reset();
             await this.refresh();
         },
-        edit_note: async function (note) {
-            this.editing_note = JSON.parse(JSON.stringify(note));
+        // A note that is being edited already keeps what is typed in it.
+        edit_note: function ({uid, body}) {
+            if (!this.editing_notes.has(uid)) {
+                this.editing_notes.set(uid, {body});
+            }
         },
         // Replaces the note with what `fn` makes of it.
         change_note: function (uid, fn) {
@@ -791,6 +807,7 @@ const app = Vue.createApp({
             }
             try {
                 await api_notes_remove({note_uid: note.uid});
+                this.editing_notes.delete(note.uid);
                 this.pending_note_removals = this.pending_note_removals.filter(uid => uid !== note.uid);
             }
             catch (error) {
@@ -805,10 +822,10 @@ const app = Vue.createApp({
                 failures_add({key, title: `Not deleted: ${note_label(note.body)}`, error, retry: () => this.remove_note(note)});
             }
         },
-        save_note_edit: async function () {
-            const {uid, body, failure_key} = this.editing_note;
+        save_note_edit: async function ({uid}) {
+            const {body, failure_key} = this.editing_notes.get(uid);
             const key = `save:${uid}:${body}`;
-            this.editing_note = null;
+            this.editing_notes.delete(uid);
             // What was said of this text, and of the one it was typed over.
             failures_remove(key);
             failures_remove(failure_key);
@@ -818,14 +835,9 @@ const app = Vue.createApp({
             catch (error) {
                 failures_add({key, title: `Not saved: ${note_label(body)}`, error, retry: () => this.save_note(uid, body)});
                 // The text goes back to where it was typed, but never in place of
-                // what is being typed now.
-                const is_listed = this.notes.some(v => v.uid === uid);
-                if (is_listed && !this.editing_note && !document.activeElement?.matches('input, textarea')) {
-                    this.editing_note = {uid, body};
-                }
-                if (this.editing_note?.uid === uid) {
-                    this.editing_note.failure_key = key;
-                }
+                // what is being typed there now.
+                this.edit_note({uid, body});
+                this.editing_notes.get(uid).failure_key = key;
             }
         },
         // The text is shown at once. `saved` is what the server has meanwhile.
@@ -844,6 +856,7 @@ const app = Vue.createApp({
                 if (note && (note.pending_update_revision !== revision)) {
                     return; // a later text of this note is on its way
                 }
+                scroll_anchor_hold();
                 this.change_note(uid, function ({saved, pending_update_revision, ...stored}) {
                     return {...stored, ...saved};
                 });
@@ -853,12 +866,14 @@ const app = Vue.createApp({
                 return pending_update_revision === revision ? note : {...note, pending_update_revision, saved: updated};
             });
             // Tried again from the message, with the same text still in the editor.
-            if (this.editing_note?.failure_key && (this.editing_note.uid === uid) && (this.editing_note.body === body)) {
-                this.editing_note = null;
+            const editor = this.editing_notes.get(uid);
+            if (editor?.failure_key && (editor.body === body)) {
+                scroll_anchor_hold();
+                this.editing_notes.delete(uid);
             }
         },
-        cancel_note_edit: async function () {
-            this.editing_note = null;
+        cancel_note_edit: function ({uid}) {
+            this.editing_notes.delete(uid);
         },
         remove_note_file: async function (note, file) {
             const key = this.file_removal_key(note.uid, file.path);

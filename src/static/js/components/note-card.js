@@ -3,7 +3,7 @@ app.component('note-card', {
         note: {type: Object, required: true},
         jobs: {type: Array, default: () => []},
         activeUid: {type: String, default: null},
-        editing: {type: Object, default: null}, // note being edited (owned by parent)
+        editing: {type: Map, default: () => new Map()}, // uid → {body}, the texts being typed (owned by parent)
         selectedTags: {type: Array, default: () => []},
         excludedTags: {type: Array, default: () => []},
         hoveredNoteUid: {type: String, default: null},
@@ -141,11 +141,11 @@ app.component('note-card', {
                 </a>
             </div>
 
-            <div v-if="(editing?.uid === note.uid)" class="mb20">
-                <textarea v-autosize v-autofocus v-model="editing.body" class="note-input-card-textarea"></textarea>
+            <div v-if="editor" class="mb20">
+                <textarea v-autosize v-model="editor.body" ref="textarea" class="note-input-card-textarea"></textarea>
                 <div class="flex-row gap10 mt5">
-                    <button v-on:click="$emit('edit-save')">💾 Save</button>
-                    <button v-on:click="$emit('edit-cancel')">🚫 Cancel</button>
+                    <button v-on:click="$emit('edit-save', note)">💾 Save</button>
+                    <button v-on:click="$emit('edit-cancel', note)">🚫 Cancel</button>
                 </div>
             </div>
             <markdown v-else-if="note.display_body" v-bind:value="note.display_body" v-bind:prefix="note.prefix" />
@@ -281,6 +281,9 @@ app.component('note-card', {
         };
     },
     computed: {
+        editor: function () {
+            return this.editing.get(this.note.uid);
+        },
         note_jobs: function () {
             return this.jobs.filter(v => v.note_uid === this.note.uid || String(v.note_uid || '').startsWith(`${this.note.uid}-`));
         },
@@ -336,7 +339,7 @@ app.component('note-card', {
             const out = [];
             out.push({key: 'copy', label: '📋️', title: 'Copy note body', run: this.click_h2_copy});
             out.push({key: 'paste', label: '📥', title: 'Paste image from clipboard', run: this.click_h2_paste});
-            out.push({key: 'edit', label: '✏️', title: 'Edit note', run: () => this.$emit('edit', note)});
+            out.push({key: 'edit', label: '✏️', title: 'Edit note', run: this.click_h2_edit});
             out.push({key: 'remove', label: '🗑️', title: 'Delete note', run: () => this.$emit('remove', note)});
             return out;
         },
@@ -496,6 +499,11 @@ app.component('note-card', {
                 files.push(new File([blob], 'image.png'));
             }
             this.upload_files(files);
+        },
+        click_h2_edit: async function () {
+            this.$emit('edit', this.note);
+            await this.$nextTick();
+            this.$refs.textarea.focus();
         },
         click_actions_toggle: function () {
             this.menu_open = !this.menu_open;

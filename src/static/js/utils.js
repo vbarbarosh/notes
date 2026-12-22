@@ -650,6 +650,28 @@ function note_label(body)
     return (line.length > 60) ? `“${line.slice(0, 60)}…”` : `“${line}”`;
 }
 
+// Called before the page changes something on its own. What the person works with
+// is scrolled back to where it was before the change is seen: the text being typed,
+// or else the note in the middle of the window.
+function scroll_anchor_hold()
+{
+    const field = document.querySelector('textarea:focus');
+    const cards = Array.from(document.querySelectorAll('.note-card'));
+    const elem = (field && is_in_window(field)) ? field : cards.find(v => v.getBoundingClientRect().bottom > window.innerHeight/2);
+    const top = elem?.getBoundingClientRect().top;
+    requestAnimationFrame(function () {
+        if (elem?.isConnected) {
+            window.scrollBy(0, elem.getBoundingClientRect().top - top);
+        }
+    });
+}
+
+function is_in_window(elem)
+{
+    const {top, bottom} = elem.getBoundingClientRect();
+    return (bottom > 0) && (top < window.innerHeight);
+}
+
 function load_selected_tags()
 {
     return load_tag_list(TAG_FILTER_STORAGE_KEY);
