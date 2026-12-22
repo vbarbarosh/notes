@@ -1,6 +1,9 @@
 // Virtual view over all note cards: renders notes incrementally (render_limit)
 // and knows how to scroll a note into view. Everything else — props for the
 // cards and listeners for their events — falls through via $attrs.
+
+const NOTES_LIST_FIRST = 20;
+
 app.component('notes-list', {
     inheritAttrs: false,
     props: {
@@ -16,12 +19,14 @@ app.component('notes-list', {
     data: function () {
         return {
             note_refs: {},
-            render_limit: 20,
+            render_limit: NOTES_LIST_FIRST,
+            // Rendered whatever the limit: the cards on the page at a restart.
+            kept_uids: new Set(),
         };
     },
     computed: {
         visible_notes: function () {
-            return this.notes.slice(0, this.render_limit);
+            return this.notes.filter((v, i) => (i < this.render_limit) || this.kept_uids.has(v.uid));
         },
     },
     methods: {
@@ -35,6 +40,13 @@ app.component('notes-list', {
                 await this.$nextTick();
             }
             this.note_elem(note_uid)?.scrollIntoView({behavior: 'smooth', block: 'center'});
+        },
+        // For a list about to grow by many notes: its top comes at once and the
+        // rest in steps, and no card on the page is built anew.
+        restart: function () {
+            this.kept_uids = new Set(this.visible_notes.map(v => v.uid));
+            this.render_limit = NOTES_LIST_FIRST;
+            this.ramp_up();
         },
         ramp_up: async function () {
             // Let the first render_limit cards paint before mounting the rest,

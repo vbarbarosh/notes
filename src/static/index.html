@@ -630,6 +630,13 @@ const app = Vue.createApp({
                 this.optimistic_note({uid, body, files, pending_create: true}),
                 ...this.notes.filter(note => note.uid !== uid),
             ];
+            // A note just written is seen at once: filters that hide it are
+            // cleared, and the whole list is shown from its top.
+            if (!this.filtered_notes.some(v => v.uid === uid)) {
+                this.clear_filters();
+                this.$refs.list?.restart();
+                window.scrollTo(0, 0);
+            }
         },
         note_create_done: function ({uid, note_uid, body, files = [], pending_create = false}) {
             const note = this.optimistic_note({uid: note_uid, body, files, pending_create});

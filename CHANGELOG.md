@@ -34,6 +34,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - A recording with sound and no picture is shown as a sound, not as a video.
 
+- A new note shows at once: a selected tag, or any other filter, that would
+  hide it is cleared.
+
 - The image starts on a new, empty volume: `/app/data` belongs to the server.
 
 ### Dependencies
