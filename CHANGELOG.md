@@ -44,6 +44,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - In a window as wide as half a screen the list at the side no longer covers the
   beginning of every line of your notes.
 
+### Dependencies
+
+- The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
+  ffmpeg 9.1 in place of 7.1, tor 0.4.9.18.
+
 ## 1.1.0, 2026/12/22
 
 ### Upgrading
