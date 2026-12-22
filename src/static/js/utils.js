@@ -603,6 +603,16 @@ function parse_note_tags(body)
     return {tags, display_body: lines.slice(1).join('\n').trimStart()};
 }
 
+// The first line of a note, to name it by.
+function note_label(body)
+{
+    const line = String(body || '').trim().split('\n')[0].replace(/^#+\s+/, '').trim();
+    if (!line) {
+        return 'a note without text';
+    }
+    return (line.length > 60) ? `“${line.slice(0, 60)}…”` : `“${line}”`;
+}
+
 function load_selected_tags()
 {
     return load_tag_list(TAG_FILTER_STORAGE_KEY);

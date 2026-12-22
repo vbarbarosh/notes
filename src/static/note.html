@@ -74,6 +74,9 @@ const app = Vue.createApp({
                 allowfullscreen></iframe>
         </div>
 
+        <!-- After the players: an element stands clear only of what comes before it. -->
+        <failures-panel />
+
         <terminal-panel
             v-if="terminal_job"
             v-on:close="close_terminal"
@@ -169,10 +172,25 @@ const app = Vue.createApp({
         edit_note: async function (note) {
             this.editing_note = JSON.parse(JSON.stringify(note));
         },
-        save_note_edit: async function () {
-            await api_notes_update({note_uid: this.note.uid, body: this.editing_note.body});
-            this.editing_note = null;
-            await this.refresh();
+        save_note_edit: function () {
+            const {uid, body} = this.editing_note;
+            return this.save_note(uid, body);
+        },
+        save_note: async function (uid, body) {
+            const key = 'save';
+            failures_remove(key);
+            try {
+                await api_notes_update({note_uid: uid, body});
+            }
+            catch (error) {
+                failures_add({key, title: 'The note was not saved', error, retry: () => this.save_note(uid, body)});
+                return;
+            }
+            // What was typed since the click is not saved: the editor stays for it.
+            if (this.editing_note?.body === body) {
+                this.editing_note = null;
+            }
+            this.refresh();
         },
         cancel_note_edit: async function () {
             this.editing_note = null;
@@ -235,6 +253,7 @@ app.mixin({
 <script src="/js/components/note-calendar.js"></script>
 <script src="/js/components/terminal-panel.js"></script>
 <script src="/js/components/uploads-panel.js"></script>
+<script src="/js/components/failures-panel.js"></script>
 <script src="/js/components/vendor/fancybox.js"></script>
 <script src="/js/components/vendor/markdown.js"></script>
 <script src="/js/directives/autofocus.js"></script>

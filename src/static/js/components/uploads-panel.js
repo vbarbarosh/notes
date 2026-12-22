@@ -89,6 +89,7 @@ css`
         position: fixed;
         bottom: 20px;
         right: 20px;
+        anchor-name: --uploads-panel;
         background: var(--color-surface-raised);
         border: 1px solid var(--color-line);
         border-radius: 10px;

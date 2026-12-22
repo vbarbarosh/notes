@@ -244,6 +244,9 @@ const app = Vue.createApp({
                 allowfullscreen></iframe>
         </div>
 
+        <!-- After the players: an element stands clear only of what comes before it. -->
+        <failures-panel />
+
         <terminal-panel
             v-if="terminal_job"
             v-on:close="close_terminal"
@@ -754,6 +757,10 @@ const app = Vue.createApp({
         edit_note: async function (note) {
             this.editing_note = JSON.parse(JSON.stringify(note));
         },
+        // Replaces the note with what `fn` makes of it.
+        change_note: function (uid, fn) {
+            this.notes = this.notes.map(v => v.uid === uid ? fn(v) : v);
+        },
         remove_note: async function (note) {
             const index = this.notes.findIndex(v => v.uid === note.uid);
             const removed = this.notes[index];
@@ -781,39 +788,55 @@ const app = Vue.createApp({
             }
         },
         save_note_edit: async function () {
-            const editing_note = this.editing_note;
-            const index = this.notes.findIndex(v => v.uid === editing_note.uid);
-            const previous = this.notes[index];
-            const revision = `update_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-            const updated = {
-                ...(previous || editing_note),
-                body: editing_note.body.toString().trim() + '\n',
-                updated_at: new Date().toISOString(),
-                pending_update_revision: revision,
-            };
-
-            this.notes = this.notes.map(v => v.uid === editing_note.uid ? updated : v);
-            this.reset();
-
+            const {uid, body, failure_key} = this.editing_note;
+            const key = `save:${uid}:${body}`;
+            this.editing_note = null;
+            // What was said of this text, and of the one it was typed over.
+            failures_remove(key);
+            failures_remove(failure_key);
             try {
-                await api_notes_update({note_uid: editing_note.uid, body: editing_note.body});
-                this.notes = this.notes.map(function (note) {
-                    if (note.uid !== editing_note.uid || note.pending_update_revision !== revision) {
-                        return note;
-                    }
-                    const {pending_update_revision, ...clean_note} = note;
-                    return clean_note;
-                });
+                await this.save_note(uid, body);
             }
             catch (error) {
-                const current = this.notes.find(v => v.uid === editing_note.uid);
-                if (previous && current?.pending_update_revision === revision) {
-                    this.notes = this.notes.map(v => v.uid === previous.uid ? previous : v);
-                    if (this.editing_note?.uid !== previous.uid) {
-                        this.editing_note = JSON.parse(JSON.stringify(previous));
-                    }
+                failures_add({key, title: `Not saved: ${note_label(body)}`, error, retry: () => this.save_note(uid, body)});
+                // The text goes back to where it was typed, but never in place of
+                // what is being typed now.
+                const is_listed = this.notes.some(v => v.uid === uid);
+                if (is_listed && !this.editing_note && !document.activeElement?.matches('input, textarea')) {
+                    this.editing_note = {uid, body};
                 }
+                if (this.editing_note?.uid === uid) {
+                    this.editing_note.failure_key = key;
+                }
+            }
+        },
+        // The text is shown at once. `saved` is what the server has meanwhile.
+        save_note: async function (uid, body) {
+            const revision = `update_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            const updated = {body: `${body.trim()}\n`, updated_at: new Date().toISOString()};
+            this.change_note(uid, function (note) {
+                const saved = note.saved || {body: note.body, updated_at: note.updated_at};
+                return {...note, ...updated, saved, pending_update_revision: revision};
+            });
+            try {
+                await api_notes_update({note_uid: uid, body});
+            }
+            catch (error) {
+                const note = this.notes.find(v => v.uid === uid);
+                if (note && (note.pending_update_revision !== revision)) {
+                    return; // a later text of this note is on its way
+                }
+                this.change_note(uid, function ({saved, pending_update_revision, ...stored}) {
+                    return {...stored, ...saved};
+                });
                 throw error;
+            }
+            this.change_note(uid, function ({saved, pending_update_revision, ...note}) {
+                return pending_update_revision === revision ? note : {...note, pending_update_revision, saved: updated};
+            });
+            // Tried again from the message, with the same text still in the editor.
+            if (this.editing_note?.failure_key && (this.editing_note.uid === uid) && (this.editing_note.body === body)) {
+                this.editing_note = null;
             }
         },
         cancel_note_edit: async function () {
@@ -982,6 +1005,7 @@ app.mixin({
 <script src="js/components/note-card.js"></script>
 <script src="js/components/notes-list.js"></script>
 <script src="js/components/uploads-panel.js"></script>
+<script src="js/components/failures-panel.js"></script>
 <script src="js/components/mini-player.js"></script>
 <script src="js/components/note-calendar.js"></script>
 <script src="js/components/terminal-panel.js"></script>

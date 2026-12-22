@@ -689,6 +689,7 @@ body {
     bottom: 18px;
     align-self: end;
     z-index: 510;
+    anchor-name: --youtube-player;
     position-try-fallbacks: --above-mini-player, --left-of-mini-player, --youtube-player-corner;
     width: min(380px, calc(100vw - 36px));
     overflow: hidden;
