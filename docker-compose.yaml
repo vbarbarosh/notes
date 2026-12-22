@@ -6,6 +6,8 @@ services:
       AUTHWALL_UPSTREAM_URL: http://notes:3000
       AUTHWALL_WEBSOCKETS: true
       AUTHWALL_SEED: ${AUTHWALL_SEED:-foo:foo}
+      # Nobody makes an account on the sign-in page; true lets every visitor.
+      AUTHWALL_SIGN_UP: ${AUTHWALL_SIGN_UP:-false}
     ports:
       # This computer only; NOTES_LISTEN=0.0.0.0 opens it to every network.
       - ${NOTES_LISTEN:-127.0.0.1}:3000:3000

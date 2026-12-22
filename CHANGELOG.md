@@ -5,9 +5,20 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 ## Unreleased
 
+### Upgrading
+
+- In the setup of `docker-compose.yaml` visitors make no accounts any more: the
+  users are those of `AUTHWALL_SEED`. Run `docker compose pull` first, for an
+  authwall older than 1.17 does not know the setting. Accounts made before stay;
+  each that wrote a note has a folder in `data-notes/users/`. To let visitors
+  make accounts, put `AUTHWALL_SIGN_UP=true` in `.env`.
+
 ### Security
 
 - A request with a broken address can no longer stop the server.
+
+- In the setup of `docker-compose.yaml` whoever reached the sign-in page could
+  make an account, open a terminal and read everyone's notes.
 
 ## 1.1.0, 2026/12/22
 

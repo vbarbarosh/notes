@@ -35,6 +35,10 @@ network, first give it a user of your own, in `.env`:
 
 A `foo` made by an earlier start stays: change its password.
 
+The sign-in page makes no accounts: the users are those of `AUTHWALL_SEED`.
+With `AUTHWALL_SIGN_UP=true` in `.env` every visitor can make one, and with it
+open a terminal.
+
 ## Docker image
 
 Every release is an image on Docker Hub,
