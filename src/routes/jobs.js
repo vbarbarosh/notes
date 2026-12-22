@@ -540,7 +540,9 @@ function attach_ws(server)
             return;
         }
 
-        const uid = decodeURIComponent(match[1]);
+        // Not decoded: a safe uid has nothing to decode, and a broken escape in
+        // the address, thrown here, would stop the server.
+        const uid = match[1];
         if (!is_safe_job_uid(uid)) {
             socket.destroy();
             return;

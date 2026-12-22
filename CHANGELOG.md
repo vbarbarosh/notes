@@ -5,6 +5,10 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 ## Unreleased
 
+### Security
+
+- A request with a broken address can no longer stop the server.
+
 ## 1.1.0, 2026/12/22
 
 ### Upgrading
