@@ -479,6 +479,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       if(S.activeId === f.id){ loadActiveIntoEditor(); updatePreview(); }
     });
   }
+  // The settings file is a file of the note: anybody who may put a file there may have written it.
+  // What is not of the type of its default is left out.
+  function noteSettingValid(k, v) {
+    if (k === 'activeId') {
+      return typeof v === 'string';
+    }
+    return (v !== null) && (typeof v === typeof NOTE_DEFAULTS[k]);
+  }
   function noteBoot(){
     var listing = app_fetch('/api/v1/notes/' + NOTE + '/files', {cache:'no-store'}).then(function(r){
       if(!r.ok) throw new Error('HTTP ' + r.status);
@@ -498,7 +506,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       s.activeId = built.files[0] ? built.files[0].id : null;
       NOTE_DEFAULTS.activeId = s.activeId; /* default selection is not worth persisting */
       var ov = res[1];
-      if(ov){ for(k in NOTE_DEFAULTS){ if(ov[k] !== undefined) s[k] = ov[k]; } }
+      if(ov){ for(k in NOTE_DEFAULTS){ if(noteSettingValid(k, ov[k])) s[k] = ov[k]; } }
       initState(s);
       boot();
       S.files.forEach(function(f){ noteFetchContent(f); });
@@ -1136,7 +1144,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   function handleDrawioMsg(e, d){
     var ifr=document.getElementById('drawio-frame'); if(!ifr) return;
-    if(e.source && e.source!==ifr.contentWindow) return;
+    if(e.source!==ifr.contentWindow) return;
     if(!drawioState) return;
     var post=function(o){ try{ ifr.contentWindow.postMessage(JSON.stringify(o), '*'); }catch(_){} };
     var f=fileById(drawioState.fileId); if(!f) return;
@@ -1173,6 +1181,11 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   /* Excalidraw editor (self-contained srcdoc frame) */
   var EXCALI_VER = '0.18.1';
   var REACT_VER = '19.3.1';
+  // The drawing's frame has the page's origin, and where the drawing was left comes from the
+  // settings file: an end tag written there must stay a value in the script of the frame.
+  function scriptJson(v) {
+    return JSON.stringify(v).replace(/</g, '\\u003c');
+  }
   function excalidrawDoc(f, readonly){
     var theme=S.theme==='dark'?'dark':'light';
     var data=b64utf8(f.content||'');
@@ -1189,7 +1202,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       + `<link rel="stylesheet" href="${base}index.css">`
       + `<script>window.EXCALIDRAW_ASSET_PATH = ${JSON.stringify(base)};<\/script>`
       + '<script type="module">(async function () {'
-      +'var FID='+JSON.stringify(fid)+',THEME='+JSON.stringify(theme)+',RO='+(readonly?'true':'false')+',VP='+JSON.stringify(vp)+';'
+      +'var FID='+JSON.stringify(fid)+',THEME='+JSON.stringify(theme)+',RO='+(readonly?'true':'false')+',VP=' + scriptJson(vp) + ';'
       +'function b64d(s){try{return decodeURIComponent(escape(atob(s)));}catch(e){return \"\";}}'
       +'var raw=b64d('+JSON.stringify(data)+');'
       +'var init={};try{init=JSON.parse(raw)||{};}catch(e){init={};}'
@@ -1262,9 +1275,26 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     ifr.srcdoc = injectConsole(html);
     renderConsole();
   }
+  // The preview runs the code of any file, and may say anything: each kind of message is taken
+  // only from the frame it belongs to.
+  function isForged(e, raw) {
+    if (raw.__sb || raw.__sbscroll || raw.__sbiz || raw.__sbmt) {
+      return !isFrom(e, 'preview');
+    }
+    if (raw.__jfscroll || raw.__jfready || raw.__sbmode || raw.__sbedit) {
+      return !isFrom(e, 'json-frame');
+    }
+    return !!raw.__excali && !isFrom(e, 'excalidraw-frame');
+  }
+  function isFrom(e, id) {
+    return e.source === document.getElementById(id).contentWindow;
+  }
   window.addEventListener('message', function(e){
     var raw = e && e.data;
-    if(raw && raw.__sb===1){ logs.push({type:raw.t, args:(raw.a||[]).slice(), text:(raw.a||[]).join('  ')}); if(logs.length>300) logs.shift(); renderConsole(); return; }
+    if (raw && isForged(e, raw)) {
+      return;
+    }
+    if(raw && raw.__sb===1){ var args=Array.isArray(raw.a) ? raw.a.map(String) : []; logs.push({type:raw.t, args:args, text:args.join('  ')}); if(logs.length>300) logs.shift(); renderConsole(); return; }
     if(raw && raw.__sbscroll===1){ if(previewShownId!=null){ (viewState[previewShownId]=viewState[previewShownId]||{}).pv={x:raw.x||0,y:raw.y||0}; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save,400); } return; }
     if(raw && raw.__sbiz===1){ if(previewShownId!=null){ (viewState[previewShownId]=viewState[previewShownId]||{}).iz=!!raw.z; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 800); } return; }
     if(raw && raw.__sbmt===1){ if(previewShownId!=null && typeof raw.t==='number'){ (viewState[previewShownId]=viewState[previewShownId]||{}).mt=raw.t; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 1500); } return; }
@@ -1541,7 +1571,33 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     setTimeout(function(){ URL.revokeObjectURL(url); }, 3000);
   }
   function exportActive(){ var f=activeFile(); if(!f) return; if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; } if(f.binary){ download(dataURLtoBlob(f.content), f.name); return; } download(new Blob([f.content],{type:'text/html'}), /\.html?$/i.test(f.name)?f.name:f.name+'.html'); }
-  function openNewTab(){ var f=activeFile(); if(!f) return; if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; } var blob=f.binary?dataURLtoBlob(f.content):new Blob([f.content],{type:'text/html'}); var url=URL.createObjectURL(blob); window.open(url,'_blank'); setTimeout(function(){URL.revokeObjectURL(url);},6000); }
+  // A blob: page has this page's origin, and with it the notes API. So the file's own code
+  // runs one frame deeper, in the sandbox of the preview.
+  function sandboxedPage(f) {
+    const sandbox = document.getElementById('preview').getAttribute('sandbox');
+    return `<!doctype html><meta charset="utf-8"><title>${esc(f.name)}</title>`
+      + '<style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style>'
+      + `<iframe sandbox="${sandbox}" srcdoc="${esc(f.content)}"></iframe>`;
+  }
+  function openNewTab() {
+    const f = activeFile();
+    if (!f) {
+      return;
+    }
+    if (f._pending || f._error) {
+      showToast('File is still loading \u2014 try again in a moment');
+      return;
+    }
+    const blob = f.binary ? new Blob([dataURLtoBlob(f.content)], {type: f.mime}) : new Blob([sandboxedPage(f)], {type: 'text/html'});
+    // Only what a browser shows without running it.
+    if (f.binary && !/^(image\/(?!svg)|audio\/|video\/|application\/pdf$)/.test(f.mime || '')) {
+      download(blob, f.name);
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 6000);
+  }
   function copyActive(){
     var f=activeFile(); if(!f) return;
     if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; }
@@ -1793,7 +1849,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       logs.forEach(function(l){ var n=(l.args&&l.args.length)||1; if(n>maxCols) maxCols=n; if(l.type!=='log') hasTag=true; });
       rows='<table class="log-table">'+logs.map(function(l){
         var c = l.type==='error'?'#f87171':l.type==='warn'?'#fbbf24':l.type==='info'?'#60a5fa':'var(--muted2)';
-        var tag = l.type==='log'?'':('<span class="tag" style="color:'+c+'">'+l.type+'</span>');
+        var tag = l.type==='log'?'':('<span class="tag" style="color:'+c+'">'+esc(l.type)+'</span>');
         var args = (l.args&&l.args.length)?l.args:[l.text];
         var cells='';
         for(var i=0;i<maxCols;i++) cells+='<td>'+(i<args.length?esc(args[i]):'')+'</td>';
@@ -1802,7 +1858,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     } else {
       rows = logs.map(function(l){
         var c = l.type==='error'?'#f87171':l.type==='warn'?'#fbbf24':l.type==='info'?'#60a5fa':'var(--muted2)';
-        var tag = l.type==='log'?'':('<span class="tag" style="color:'+c+'">'+l.type+'</span>');
+        var tag = l.type==='log'?'':('<span class="tag" style="color:'+c+'">'+esc(l.type)+'</span>');
         return '<div class="log" style="color:'+c+'">'+tag+esc(l.text)+'</div>';
       }).join('');
     }

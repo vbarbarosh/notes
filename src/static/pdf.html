@@ -3670,30 +3670,59 @@
       if (!res.ok) return empty; // 404 = no saved data yet
       const data = await res.json();
       if (!data || !Array.isArray(data.bookmarks)) return empty;
-      const bookmarks = data.bookmarks.map(bm => ({
-        id: bm.id,
-        kind: bm.kind || 'text',
-        page: bm.page,
-        rects: bm.rects || {},
-        text: bm.text || '',
-        // Drawings: multi-stroke format; legacy single-stroke `points`
-        // bookmarks are wrapped into a one-stroke drawing.
-        strokes: bm.strokes || (bm.points ? [bm.points] : undefined),
-        thumb: null,
-        createdAt: bm.createdAt ? new Date(bm.createdAt) : new Date()
-      }));
-      const view = data.view && typeof data.view === 'object'
-        ? {
-            page: data.view.page || 1,
-            scale: data.view.scale || null,
-            offset: typeof data.view.offset === 'number' ? data.view.offset : 0
-          }
-        : null;
-      return { bookmarks, view };
+      return {bookmarks: data.bookmarks.map(makeBookmark).filter(Boolean), view: makeView(data.view)};
     } catch (e) {
       console.warn('Could not fetch bookmarks for', pdfPath, e);
       return empty;
     }
+  }
+
+  // The file is a note's file like any other: anything may be in it. Page,
+  // ids and coordinates reach markup, selectors and geometry.
+  function makeBookmark(raw, index)
+  {
+    if (!raw || (typeof raw !== 'object')) {
+      return null;
+    }
+    const rects = {};
+    for (const [page, items] of Object.entries(raw.rects || {})) {
+      const own = Array.isArray(items) ? items.filter(isRect) : [];
+      if (own.length && (Number(page) > 0)) {
+        rects[Number(page)] = own.map(v => ({x: v.x, y: v.y, w: v.w, h: v.h}));
+      }
+    }
+    // Drawings: multi-stroke format; legacy single-stroke `points`
+    // bookmarks are wrapped into a one-stroke drawing.
+    const strokes = raw.strokes || (raw.points ? [raw.points] : null);
+    const createdAt = new Date(raw.createdAt || Date.now());
+    return {
+      id: String(raw.id || `no-id-${index}`).replace(/[^\w.-]/g, '_'),
+      kind: String(raw.kind || 'text'),
+      page: Number(raw.page) || Number(Object.keys(rects)[0]) || 1,
+      rects,
+      text: String(raw.text || ''),
+      strokes: Array.isArray(strokes) ? strokes.filter(Array.isArray).map(v => v.filter(isPoint)) : undefined,
+      thumb: null,
+      createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt
+    };
+  }
+
+  function makeView(raw)
+  {
+    if (!raw || (typeof raw !== 'object')) {
+      return null;
+    }
+    return {page: Number(raw.page) || 1, scale: Number(raw.scale) || null, offset: Number(raw.offset) || 0};
+  }
+
+  function isPoint(v)
+  {
+    return !!v && Number.isFinite(v.x) && Number.isFinite(v.y);
+  }
+
+  function isRect(v)
+  {
+    return isPoint(v) && Number.isFinite(v.w) && Number.isFinite(v.h);
   }
 
   // Compute the current viewport position relative to a specific page:

@@ -26,6 +26,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The terminal is off by default, and a note's menu does not offer it then. It
   is a shell for whoever signs in, and reads the notes of every user.
 
+- A file from somebody else that you keep in a note can no longer act as you when
+  you look at it: on the files page, in the demo browser, on the API page or by
+  the bookmarks of a PDF. It could read and change all your notes. A page you
+  open in a new tab keeps no cookies and no `localStorage` any more.
+
 ### Fixed
 
 - Of several files with one name uploaded at once, such as pasted pictures, all

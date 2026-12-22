@@ -63,6 +63,22 @@ describe('server', function () {
         }
     });
 
+    it('never opens a file as a page on its own address when a script could run in it', async function () {
+        const files_root = path.join(root, 'data', 'notes', NOTE_UID, 'files');
+        await fs.mkdir(files_root, {recursive: true});
+        for (const name of ['a.html', 'a.svg', 'a.svgz', 'a.xml', 'a.xslt', 'a.rng', 'a.xsd', 'a.xhtml', 'a.mht']) {
+            await fs.writeFile(path.join(files_root, name), '<x/>');
+            const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
+            assert.equal(headers.get('content-disposition'), 'attachment', name);
+            assert.equal(headers.get('content-security-policy'), "sandbox; default-src 'none'", name);
+        }
+        for (const name of ['a.txt', 'a.pdf', 'a.docx', 'a.mp4', 'a']) {
+            await fs.writeFile(path.join(files_root, name), 'x');
+            const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
+            assert.equal(headers.get('content-disposition'), null, name);
+        }
+    });
+
     it('goes on when its log can not be written', async function () {
         const logs_dir = path.join(root, 'data', 'logs');
         await fs.rename(logs_dir, `${logs_dir}-moved`);

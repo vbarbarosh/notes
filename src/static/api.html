@@ -1558,12 +1558,18 @@ function render_preview(activity)
   }
   const url = URL.createObjectURL(activity.blob);
   state.preview_url = url;
-  const link = document.createElement('a');
-  link.href = url;
-  link.target = '_blank';
-  link.rel = 'noopener';
-  link.textContent = 'Open response in a new tab ↗';
-  els.preview.appendChild(link);
+  // A blob: URL belongs to the app's origin and carries none of the headers the
+  // file was served with: opened there, HTML, SVG and XML would run their scripts.
+  // They are shown where no script runs, and their URL ends as soon as they are.
+  const is_active = /html|xml/.test(activity.content_type);
+  if (!is_active) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Open response in a new tab ↗';
+    els.preview.appendChild(link);
+  }
   let media;
   if (activity.content_type.startsWith('image/')) {
     media = document.createElement('img');
@@ -1580,6 +1586,12 @@ function render_preview(activity)
   else {
     media = document.createElement('iframe');
     media.title = 'API response preview';
+    if (is_active) {
+      media.sandbox = '';
+    }
+  }
+  if (is_active) {
+    media.addEventListener('load', () => URL.revokeObjectURL(url));
   }
   media.src = url;
   els.preview.appendChild(media);

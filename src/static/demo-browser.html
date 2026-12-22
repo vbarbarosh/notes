@@ -661,9 +661,15 @@ function render_preview(file, blob)
     media.title = file.path;
   }
   if (media) {
-    const url = URL.createObjectURL(blob);
+    // The type comes from the bytes of the file, the one of the blob from its name: a page
+    // named .htm that begins like a PDF would run here, with the origin of the app.
+    const url = URL.createObjectURL(new Blob([blob], {type: file.mime}));
     state.preview_url = url;
     media.src = url;
+    // A picture opened in a tab of its own is a page, and an SVG one runs its script.
+    if (/xml/.test(file.mime)) {
+      media.addEventListener('load', () => URL.revokeObjectURL(url));
+    }
     elements.viewer.appendChild(media);
   }
   else {
