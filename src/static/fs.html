@@ -16,6 +16,8 @@
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
 <script src="/js/format-save-error.js"></script>
+<script src="/js/decode-text.js"></script>
+<script src="/js/keep-line-ends.js"></script>
 
 <style>
   *{box-sizing:border-box}
@@ -95,8 +97,11 @@
   .star{color:var(--accent);display:grid;place-items:center;flex:none;margin-left:5px}
   .lock{color:var(--muted);display:grid;place-items:center;flex:none;margin-left:5px;opacity:.75}
   .row.file.active .lock{color:var(--accent);opacity:1}
-  .ro-pill{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;color:var(--muted);background:var(--panel-2);border:1px solid var(--border);border-radius:6px;padding:2px 7px;margin-left:8px;text-transform:uppercase;letter-spacing:.04em}
-  .ro-pill svg{width:11px;height:11px}
+  .ro-pill{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;color:var(--muted);background:var(--panel-2);border:1px solid var(--border);border-radius:6px;padding:2px 7px;margin-left:8px;text-transform:uppercase;letter-spacing:.04em;flex:none;max-width:calc(100% - 50px);white-space:nowrap}
+  .ro-pill svg{width:11px;height:11px;flex:none}
+  .ro-pill span{overflow:hidden;text-overflow:ellipsis}
+  #fname-host{display:flex;align-items:center;flex:1;min-width:0;overflow:hidden;container-type:inline-size}
+  @container (max-width:130px){.ro-pill{max-width:none;padding:0;border:0;background:none}.ro-pill span{display:none}} /* the lock alone */
   .rn-input{flex:0 1 auto;min-width:0;width:150px;background:var(--panel-2);border:1px solid var(--accent);border-radius:5px;color:var(--fg);font:inherit;padding:1px 6px;outline:none}
   .row.folder .rn-input{font-size:12.5px;font-weight:600}
   .row.file .rn-input{font-size:13px}
@@ -122,7 +127,7 @@
   .editor-col{background:var(--panel)}
   .preview-col{background:var(--panel-2)}
   .pane-head{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--border)}
-  .fname{font-size:12.5px;color:var(--fg);font-weight:550;cursor:text}
+  .fname{font-size:12.5px;color:var(--fg);font-weight:550;cursor:text;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .fname-input{font-size:12.5px;font-weight:550;color:var(--fg);background:var(--panel-2);border:1px solid var(--accent);border-radius:5px;padding:2px 7px;outline:none;width:210px}
   .cm-host{flex:1;min-height:0;position:relative}
   #cm-host{position:absolute;inset:0;overflow:hidden;background:var(--panel)}
@@ -242,7 +247,7 @@
           <span style="color:var(--accent);display:grid;place-items:center">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9-3 3 3 3M16 9l3 3-3 3"></path></svg>
           </span>
-          <div id="fname-host" style="display:flex;align-items:center;flex:1;min-width:0"></div>
+          <div id="fname-host"></div>
           <button class="iconbtn lg" id="copy-btn" title="Copy to clipboard"></button>
           <button class="iconbtn lg" id="export-btn" title="Export as .html">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 11l5 5 5-5M5 21h14"></path></svg>
@@ -404,7 +409,9 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       .catch(noteError)
       .then(function(){ noteSettingsBusy = false; if(noteSettingsQueued){ noteSettingsQueued = false; notePushSettings(); } });
   }
-  function noteFileBlob(f){ return f.binary ? dataURLtoBlob(f.content) : new Blob([f.content == null ? '' : String(f.content)], {type:mimeForName(f.name)}); }
+  function noteFileBlob(f) {
+    return new Blob([fileData(f)], {type: f.mime || mimeForName(f.name)});
+  }
   /* what the workspace holds and the server does not, as file-API calls in their order: a file
      leaves a path before another comes to it */
   function noteOps(){
@@ -700,13 +707,13 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function noteFetchContent(f){
     var url = f._system ? ('/r/' + NOTE + '/' + encodePath(f._path)) : noteReadUrl(f._path);
     app_fetch(url, {cache:'no-store'}).then(function(r){
-      if(f._system && r.status===404) return '';
+      if(f._system && r.status===404) return {content: ''};
       if(!r.ok) throw new Error('HTTP ' + r.status);
-      return f.binary ? r.blob().then(blobToDataURL) : r.text();
-    }).then(function(c){
-      f.content = c;
+      return r.blob().then(v => readFile(v, f.name));
+    }).then(function(data){
+      Object.assign(f, data);
       delete f._pending;
-      if(f._system) noteBodyLast = c; else noteIndex[f.id] = {path:f._path, content:c};
+      if(f._system) noteBodyLast = f.content; else noteIndex[f.id] = {path:f._path, content:f.content};
       if(S.activeId === f.id){ loadActiveIntoEditor(); updatePreview(); refreshPreviewLabel(); }
       else{ /* an asset another file may reference just arrived: refresh the active preview */
         clearTimeout(noteAssetPvTimer);
@@ -778,8 +785,25 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     return false;
   }
   function guessMime(name){ var m=(name||'').toLowerCase().match(/\.([a-z0-9]+)$/); var e=m?m[1]:''; var t={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',bmp:'image/bmp',ico:'image/x-icon',svg:'image/svg+xml',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',m4a:'audio/mp4',aac:'audio/aac',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',pdf:'application/pdf'}; return t[e]||'application/octet-stream'; }
-  function readFileDataURL(file){ return new Promise(function(res){ var r=new FileReader(); r.onload=function(){ res(String(r.result||'')); }; r.onerror=function(){ res(''); }; try{ r.readAsDataURL(file); }catch(e){ res(''); } }); }
-  function readDroppedFile(file){ if(fileIsBinary(file.name, file.type)) return readFileDataURL(file).then(function(c){ return {content:c, binary:true, mime:file.type||guessMime(file.name)}; }); return readFileText(file).then(function(c){ return {content:c, binary:false, mime:''}; }); }
+  // What the page holds of a file: {content: its text}, or {binary, content: its bytes as a data: URL}.
+  // A name does not tell which. A text that cannot be saved as it was is there to be read only, and
+  // keeps its bytes in `original`.
+  async function readFile(blob, name, type) {
+    const decoded = fileIsBinary(name, type) ? null : decode_text(new Uint8Array(await blob.arrayBuffer()));
+    if (!decoded) {
+      return {content: await blobToDataURL(blob), binary: true, mime: type || guessMime(name)};
+    }
+    const {text, encoding, has_bom, is_exact} = decoded;
+    if (!is_exact) {
+      return {content: text, encoding, original: await blobToDataURL(blob)};
+    }
+    return {content: text, ...(has_bom && {has_bom})};
+  }
+  // The bytes of a file, as it is saved, downloaded and packed.
+  function fileData(f) {
+    const data_url = f.binary ? f.content : f.original;
+    return data_url ? dataURLtoBytes(data_url) : new TextEncoder().encode((f.has_bom ? '\uFEFF' : '') + (f.content || ''));
+  }
   function dataUrlBytes(d){ var i=String(d||'').indexOf(','); if(i<0) return 0; var b64=d.slice(i+1); var pad=/==$/.test(b64)?2:(/=$/.test(b64)?1:0); return Math.max(0, Math.floor(b64.length*3/4)-pad); }
   function humanSize(n){ if(!n) return ''; var u=['B','KB','MB','GB']; var i=0; while(n>=1024&&i<u.length-1){ n/=1024; i++; } return (i?n.toFixed(1):n)+' '+u[i]; }
   function dataURLtoBlob(d){ try{ var i=d.indexOf(','); var mime=(d.slice(0,i).match(/data:([^;]+)/)||[])[1]||'application/octet-stream'; var bin=atob(d.slice(i+1)); var arr=new Uint8Array(bin.length); for(var k=0;k<bin.length;k++) arr[k]=bin.charCodeAt(k); return new Blob([arr],{type:mime}); }catch(e){ return new Blob([String(d)]); } }
@@ -920,7 +944,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
 
   /* ---------- JSON + draw.io viewers ---------- */
   function b64utf8(s){ try{ return btoa(unescape(encodeURIComponent(String(s||'')))); }catch(e){ return ''; } }
-  function dataURLtoBytes(d){ try{ var i=String(d).indexOf(','); var bin=atob(d.slice(i+1)); var a=new Uint8Array(bin.length); for(var k=0;k<bin.length;k++) a[k]=bin.charCodeAt(k); return a; }catch(e){ return null; } }
+  function dataURLtoBytes(d) {
+    const binary = atob(d.split(',')[1] || ''); // some browsers give a bare "data:" for an empty file
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; ++i) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  }
   function pngTextChunks(bytes){ var out={}, p=8; while(p+8<=bytes.length){ var len=((bytes[p]<<24)|(bytes[p+1]<<16)|(bytes[p+2]<<8)|bytes[p+3])>>>0; var type=String.fromCharCode(bytes[p+4],bytes[p+5],bytes[p+6],bytes[p+7]); var ds=p+8; if(type==='tEXt'){ var nul=-1; for(var q=ds;q<ds+len;q++){ if(bytes[q]===0){ nul=q; break; } } if(nul>=0){ var key=''; for(var a=ds;a<nul;a++) key+=String.fromCharCode(bytes[a]); var val=''; for(var b=nul+1;b<ds+len;b++) val+=String.fromCharCode(bytes[b]); out[key]=val; } } if(type==='IEND') break; p=ds+len+4; } return out; }
   function extractDrawioXml(f){
     if(!f.binary){
@@ -933,7 +964,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       }
       return c;
     }
-    var bytes=dataURLtoBytes(f.content); if(!bytes) return null;
+    var bytes=dataURLtoBytes(f.content);
     var ch=pngTextChunks(bytes); var raw=ch['mxfile']||ch['mxGraphModel']||null;
     if(!raw) return null;
     try{ return decodeURIComponent(raw); }catch(e){ return raw; }
@@ -1047,7 +1078,10 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   function folderById(id){ for(var i=0;i<S.folders.length;i++) if(S.folders[i].id===id) return S.folders[i]; return null; }
   function folderChainReadonly(folderId){ var cur=folderId, guard=0; while(cur!=null && guard++<100){ var fo=folderById(cur); if(!fo) break; if(fo.readonly) return true; cur=fo.parentId||null; } return false; }
-  function isFileReadonly(f){ return !!(f && (f.readonly || folderChainReadonly(f.folderId||null))); }
+  function isFileReadonly(f){ return !!(f && (f.readonly || f.original || folderChainReadonly(f.folderId||null))); }
+  function readonlyReason(f) {
+    return f.original ? `Not all of this text is in UTF-8. It is shown as ${f.encoding}, and can only be read: saved from here, it would be damaged.` : 'Read-only';
+  }
   function isDescendantFolder(childId, ancestorId){ return isInFolder(childId, ancestorId); }
   function folderMatches(fo){
     if(!S.search) return true;
@@ -1182,7 +1216,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function onEditorChange(){
     if(loadingEditor) return;
     var f = activeFile(); if(!f || f.binary || f._pending || f._error) return;
-    f.content = cm.getValue();
+    f.content = keep_line_ends(f.content, cm.getValue());
     save();
     refreshPreviewLabel();
     clearTimeout(previewTimer);
@@ -1239,23 +1273,22 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     var arr=[]; for(var i=0;i<files.length;i++) if(files[i]) arr.push(files[i]);
     if(!arr.length) return false;
     var folderId=f.folderId||null;
-    var chain=Promise.resolve(), added=0;
+    var chain=Promise.resolve(), added=0, unread=[];
     arr.forEach(function(file){
       chain=chain.then(function(){
-        return readDroppedFile(file).then(function(d){
+        return readFile(file, file.name, file.type).then(function(d){
           var hasName = file.name && /\.[a-z0-9]+$/i.test(file.name);
           var base = hasName ? file.name : stampName('pasted', extForMime(d.mime, file.type));
           var name = uniqueFileName(base, folderId);
-          var nf={ id:uid(), name:name, folderId:folderId, content:d.content, _docId:f.id };
-          if(d.binary){ nf.binary=true; nf.mime=d.mime||guessMime(name); }
+          var nf={ id:uid(), name:name, folderId:folderId, _docId:f.id, ...d };
           if(folderChainReadonly(folderId)) nf.readonly=true;
           S.files.push(nf);
           insertIntoActiveEditor(refElementFor(f, name, d.binary?nf.mime:guessMime(name)));
           added++;
-        });
+        }, () => unread.push(file.name));
       });
     });
-    chain.then(function(){ save(); renderAll(); updatePreview(); if(added) showToast(added>1?(added+' files added to this folder'):('Added \u201c'+(arr[0].name||'file')+'\u201d')); });
+    chain.then(function(){ save(); renderAll(); updatePreview(); if(unread.length) tellUnread(unread); else if(added) showToast(added>1?(added+' files added to this folder'):('Added \u201c'+(arr[0].name||'file')+'\u201d')); });
     return true;
   }
   function onDocPaste(cmInst, e){
@@ -1292,7 +1325,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   function fileById(id){ for(var i=0;i<S.files.length;i++) if(S.files[i].id===id) return S.files[i]; return null; }
   function previewOnly(f){ return !!(f && (isJson(f.name)||isDrawio(f.name)||isExcalidraw(f.name)||f.binary)); }
-  function fileBytes(f){ return f.binary ? dataUrlBytes(f.content) : textBytes(f.content); }
+  function fileBytes(f){ return (f.binary || f.original) ? dataUrlBytes(f.original || f.content) : textBytes(f.content) + (f.has_bom ? 3 : 0); }
   function textBytes(t){ t=String(t||''); try{ return new Blob([t]).size; }catch(e){ return t.length; } }
   function binaryLabel(f){
     var s=humanSize(fileBytes(f)), parts=[f.name];
@@ -1315,12 +1348,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
 
   /* persistent JSON editor frame (vanilla-jsoneditor, native light/dark themes) */
   var JSON_FRAME_JS = 'import { createJSONEditor } from "https://cdn.jsdelivr.net/npm/vanilla-jsoneditor@3/standalone.js";'
+    /* JSON.parse rounds a number of more than 16 digits, and a change anywhere in the file would save it so */
+    +'import { parse, stringify } from "https://cdn.jsdelivr.net/npm/lossless-json@4.3.4/+esm";'
     +'var editor=null,preferredMode="tree";'
-    +'function emit(c){var t=(c&&c.text!==undefined)?c.text:JSON.stringify(c.json,null,4);try{parent.postMessage({__sbedit:1,kind:"json",text:t},"*");}catch(e){}}'
-    +'function build(content,ro){editor=createJSONEditor({target:document.getElementById("je"),props:{content:content,mode:preferredMode,readOnly:!!ro,indentation:4,onChange:function(u){emit(u);},onChangeMode:function(m){preferredMode=m;try{parent.postMessage({__sbmode:1,mode:m},"*");}catch(e){}}}});}'
+    +'function emit(c){var t=(c&&c.text!==undefined)?c.text:stringify(c.json,null,4);try{parent.postMessage({__sbedit:1,kind:"json",text:t},"*");}catch(e){}}'
+    +'function build(content,ro){editor=createJSONEditor({target:document.getElementById("je"),props:{content:content,mode:preferredMode,readOnly:!!ro,indentation:4,parser:{parse:parse,stringify:stringify},onChange:function(u){emit(u);},onChangeMode:function(m){preferredMode=m;try{parent.postMessage({__sbmode:1,mode:m},"*");}catch(e){}}}});}'
     +'function scroller(){var el=document.querySelector(".jse-contents");if(el&&el.scrollHeight>el.clientHeight)return el;var best=null,m=0;var all=document.querySelectorAll("*");for(var i=0;i<all.length;i++){var d=all[i].scrollHeight-all[i].clientHeight;if(d>m){m=d;best=all[i];}}return best;}'
     +'var st;document.addEventListener("scroll",function(e){clearTimeout(st);st=setTimeout(function(){var sc=e.target&&e.target.scrollTop!=null?e.target:scroller();if(sc)try{parent.postMessage({__jfscroll:1,top:sc.scrollTop||0,left:sc.scrollLeft||0},"*");}catch(err){}},150);},true);'
-    +'window.addEventListener("message",function(e){var d=e.data;if(!d||d.__jf!==1)return;if(d.type==="theme"){document.body.classList.toggle("jse-theme-dark",!!d.dark);return;}if(d.type==="load"){document.body.classList.toggle("jse-theme-dark",!!d.dark);if(d.mode)preferredMode=d.mode;var content={text:d.text!=null?d.text:""};try{if(!editor){build(content,d.readonly);}else{editor.updateProps({readOnly:!!d.readonly,mode:preferredMode});editor.update(content);}}catch(err){document.getElementById("je").textContent=String(err&&err.message||err);}if(d.scroll){setTimeout(function(){var sc=scroller();if(sc){sc.scrollTop=d.scroll.top||0;sc.scrollLeft=d.scroll.left||0;}},150);}}});'
+    +'window.addEventListener("message",function(e){var d=e.data;if(!d||d.__jf!==1)return;if(d.type==="theme"){document.body.classList.toggle("jse-theme-dark",!!d.dark);return;}if(d.type==="load"){document.body.classList.toggle("jse-theme-dark",!!d.dark);if(d.mode)preferredMode=d.mode;try{parse(d.text||"");}catch(e){preferredMode="text";}var content={text:d.text!=null?d.text:""};try{if(!editor){build(content,d.readonly);}else{editor.updateProps({readOnly:!!d.readonly,mode:preferredMode});editor.update(content);}}catch(err){document.getElementById("je").textContent=String(err&&err.message||err);}if(d.scroll){setTimeout(function(){var sc=scroller();if(sc){sc.scrollTop=d.scroll.top||0;sc.scrollLeft=d.scroll.left||0;}},150);}}});'
     +'parent.postMessage({__jfready:1},"*");';
   function jsonFrameDoc(){
     return '<!doctype html><html><head><meta charset="utf-8">'
@@ -1334,9 +1369,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function jsonFrameInit(){ var ifr=document.getElementById('json-frame'); if(ifr.getAttribute('data-init')) return; ifr.setAttribute('data-init','1'); ifr.srcdoc=jsonFrameDoc(); }
   function jsonLoad(f){
     jsonFrameInit();
-    var mode=S.jsonMode||'tree';
-    try{ JSON.parse(f.content||''); }catch(e){ mode='text'; }
-    var msg={__jf:1,type:'load',text:f.content||'',readonly:isFileReadonly(f),dark:S.theme==='dark',mode:mode,scroll:(viewState[f.id]&&viewState[f.id].js)||null};
+    var msg={__jf:1,type:'load',text:f.content||'',readonly:isFileReadonly(f),dark:S.theme==='dark',mode:S.jsonMode||'tree',scroll:(viewState[f.id]&&viewState[f.id].js)||null};
     if(jsonFrameReady){ try{ document.getElementById('json-frame').contentWindow.postMessage(msg,'*'); }catch(e){} }
     else pendingJson=msg;
   }
@@ -1512,11 +1545,12 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       document.getElementById('preview').srcdoc = '<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;place-items:center;padding:0 24px;box-sizing:border-box;text-align:center;font-family:system-ui,sans-serif;color:'+(f._error?'#ef4444':'#9aa3b2')+';background:'+lbg+'">'+(f._error?esc(f._error):'Loading\u2026')+'</body>';
       renderConsole(); return;
     }
-    if(f && isDrawio(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('drawio'); drawioLoad(f); renderConsole(); return; }
+    const has_editor = f && (!f.binary || /\.png$/i.test(f.name)); // what is no text has none, whatever its name; but a drawing may be a PNG
+    if(has_editor && isDrawio(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('drawio'); drawioLoad(f); renderConsole(); return; }
     drawioState=null;
-    if(f && isExcalidraw(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('excalidraw'); excalidrawLoad(f); renderConsole(); return; }
+    if(has_editor && isExcalidraw(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('excalidraw'); excalidrawLoad(f); renderConsole(); return; }
     excaliState=null;
-    if(f && isJson(f.name)){ previewShownId=null; showFrame('json'); jsonLoad(f); renderConsole(); return; }
+    if(has_editor && isJson(f.name)){ previewShownId=null; showFrame('json'); jsonLoad(f); renderConsole(); return; }
     showFrame('preview');
     var ifr=document.getElementById('preview');
     var pv = f && viewState[f.id] && viewState[f.id].pv;
@@ -1525,7 +1559,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     };
     previewShownId = f ? f.id : null;
     if(f && isDrawio(f.name)){ ifr.srcdoc = drawioPreviewDoc(f); renderConsole(); return; }
-    if(f && isExcalidraw(f.name)){ previewShownId=null; ifr.srcdoc = excalidrawDoc(f, true); renderConsole(); return; }
+    if(has_editor && isExcalidraw(f.name)){ previewShownId=null; ifr.srcdoc = excalidrawDoc(f, true); renderConsole(); return; }
     if(f && f.binary){ ifr.srcdoc = injectConsole(binaryPreviewDoc(f)); renderConsole(); return; }
     var html = f ? (isMdx(f.name) ? mdxToHtml(f) : isMarkdown(f.name) ? mdToHtml(f) : isJs(f.name) ? jsPreviewDoc(f) : assetRuntime(f.content, f)) : '<!doctype html><meta charset="utf-8"><body style="font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;color:#9aa3b2">No snippet selected</body>';
     ifr.srcdoc = injectConsole(html);
@@ -1557,7 +1591,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(raw && raw.__jfscroll===1){ var jf=activeFile(); if(jf && isJson(jf.name)){ (viewState[jf.id]=viewState[jf.id]||{}).js={top:raw.top||0,left:raw.left||0}; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 1000); } return; }
     if(raw && raw.__jfready===1){ jsonFrameReady=true; if(pendingJson){ try{ document.getElementById('json-frame').contentWindow.postMessage(pendingJson,'*'); }catch(_){} pendingJson=null; } return; }
     if(raw && raw.__sbmode===1 && typeof raw.mode==='string'){ S.jsonMode=raw.mode; save(); return; }
-    if(raw && raw.__sbedit===1){ var f=activeFile(); if(f && isJson(f.name) && !isFileReadonly(f) && !f._pending && !f._error && raw.kind==='json'){ f.content=raw.text; save(); refreshPreviewLabel(); } return; }
+    if(raw && raw.__sbedit===1){ var f=activeFile(); if(f && isJson(f.name) && !isFileReadonly(f) && !f._pending && !f._error && raw.kind==='json'){ f.content=keep_line_ends(f.content, raw.text); save(); refreshPreviewLabel(); } return; }
     if(raw && raw.__excali===1 && (typeof raw.json==='string' || typeof raw.vx==='number')){ handleExcaliMsg(raw); return; }
     if(typeof raw==='string' && drawioState){ var d=null; try{ d=JSON.parse(raw); }catch(_){ d=null; } if(d && d.event) handleDrawioMsg(e, d); }
   });
@@ -1643,8 +1677,8 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(!f) return;
     if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; }
     var parts=splitExt(f.name), name=uniqueFileName(parts[0]+' copy'+parts[1], f.folderId||null);
-    var copy={id:uid(), name:name, folderId:f.folderId, content:f.content};
-    if(f.binary){ copy.binary=true; copy.mime=f.mime; }
+    const {content, binary, mime, encoding, original, has_bom} = f;
+    var copy={id:uid(), name:name, folderId:f.folderId, content, binary, mime, encoding, original, has_bom};
     S.files.splice(i+1,0,copy); S.activeId=copy.id; save(); loadActiveIntoEditor(); updatePreview(); renderAll();
   }
   function deleteFile(id){
@@ -1743,25 +1777,30 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
 
   /* ---------- external (OS) file/folder drop ---------- */
   function isFileDrag(e){ var t=e.dataTransfer&&e.dataTransfer.types; if(!t) return false; for(var i=0;i<t.length;i++){ if(t[i]==='Files'||t[i]==='application/x-moz-file') return true; } return false; }
-  function readFileText(file){ return new Promise(function(res){ var r=new FileReader(); r.onload=function(){ res(r.result==null?'':String(r.result)); }; r.onerror=function(){ res(''); }; try{ r.readAsText(file); }catch(e){ res(''); } }); }
-  function readEntryFile(entry){ return new Promise(function(res){ entry.file(function(file){ readDroppedFile(file).then(function(d){ res({name:entry.name, content:d.content, binary:d.binary, mime:d.mime}); }); }, function(){ res({name:entry.name, content:'', binary:false, mime:''}); }); }); }
-  function readDir(reader){ return new Promise(function(res){ var all=[]; (function batch(){ reader.readEntries(function(ents){ if(!ents.length){ res(all); return; } all=all.concat(Array.prototype.slice.call(ents)); batch(); }, function(){ res(all); }); })(); }); }
+  async function readEntryFile(entry) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    return readFile(file, entry.name, file.type);
+  }
+  function readDir(reader, on_error){ return new Promise(function(res){ var all=[]; (function batch(){ reader.readEntries(function(ents){ if(!ents.length){ res(all); return; } all=all.concat(Array.prototype.slice.call(ents)); batch(); }, function(){ on_error(); res(all); }); })(); }); }
+  function tellUnread(names) {
+    const more = (names.length > 1) ? ` and ${names.length - 1} more` : '';
+    showToast(`Could not read \u201c${names[0]}\u201d${more}: not added`, true);
+  }
   function walkEntry(entry, parentFolderId, created){
     return new Promise(function(resolve){
       if(entry.isFile){
-        readEntryFile(entry).then(function(fobj){
-          var nf={id:uid(), content:fobj.content};
-          placeFile(nf, fobj.name, parentFolderId||null);
-          if(fobj.binary){ nf.binary=true; nf.mime=fobj.mime; }
+        readEntryFile(entry).then(function(data){
+          var nf={id:uid(), ...data};
+          placeFile(nf, entry.name, parentFolderId||null);
           if(folderChainReadonly(parentFolderId||null)) nf.readonly=true;
-          S.files.push(nf); created.files.push(nf); resolve();
-        });
+          S.files.push(nf); created.files.push(nf);
+        }, () => created.unread.push(entry.name)).then(resolve);
       } else if(entry.isDirectory){
         var fo={id:uid(), collapsed:false};
         placeFolder(fo, entry.name, parentFolderId||null);
         if(folderChainReadonly(parentFolderId||null)) fo.readonly=true;
         S.folders.push(fo); created.folders.push(fo);
-        readDir(entry.createReader()).then(function(ents){
+        readDir(entry.createReader(), () => created.unread.push(entry.name)).then(function(ents){
           (function next(i){ if(i>=ents.length){ resolve(); return; } walkEntry(ents[i], fo.id, created).then(function(){ next(i+1); }); })(0);
         });
       } else resolve();
@@ -1829,13 +1868,12 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     }
   }
   function importFileObj(file, parentId, created, idx){
-    return readDroppedFile(file).then(function(d){
-      var nf={id:uid(), content:d.content};
+    return readFile(file, file.name, file.type).then(function(data){
+      var nf={id:uid(), ...data};
       placeFile(nf, file.name||('file-'+(idx||0)), parentId||null);
-      if(d.binary){ nf.binary=true; nf.mime=d.mime; }
       if(folderChainReadonly(parentId||null)) nf.readonly=true;
       S.files.push(nf); created.files.push(nf);
-    });
+    }, () => created.unread.push(file.name));
   }
   function handleExternalDrop(e, destFolderId){
     var dt=e.dataTransfer; if(!dt) return;
@@ -1849,7 +1887,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       }
     }
     if(!roots.length && dt.files){ for(var k=0;k<dt.files.length;k++) roots.push({file:dt.files[k]}); }
-    var created={files:[], folders:[]};
+    var created={files:[], folders:[], unread:[]};
     var work=(function run(i){
       if(i>=roots.length) return Promise.resolve();
       var r=roots[i], p;
@@ -1862,6 +1900,9 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       if(destFolderId){ var p=folderById(destFolderId); if(p) p.collapsed=false; }
       if(created.files.length){ captureViewState(); S.activeId=created.files[0].id; headerRenaming=false; save(); loadActiveIntoEditor(); updatePreview(); renderAll(); if(cm) setTimeout(function(){ cm.focus(); },0); }
       else { save(); renderAll(); }
+      if (created.unread.length) {
+        tellUnread(created.unread);
+      }
     });
   }
 
@@ -1869,15 +1910,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function downloadFile(id){
     var f=fileById(id); if(!f) return;
     if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; }
-    var blob = f.binary ? dataURLtoBlob(f.content) : new Blob([String(f.content||'')], {type:(f.mime||'text/plain')+';charset=utf-8'});
-    download(blob, f.name);
+    download(new Blob([fileData(f)], {type: f.mime || `text/plain;charset=${f.encoding || 'utf-8'}`}), f.name);
   }
   function download(blob, name){
     var url=URL.createObjectURL(blob), a=document.createElement('a');
     a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function(){ URL.revokeObjectURL(url); }, 3000);
   }
-  function exportActive(){ var f=activeFile(); if(!f) return; if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; } if(f.binary){ download(dataURLtoBlob(f.content), f.name); return; } download(new Blob([f.content],{type:'text/html'}), /\.html?$/i.test(f.name)?f.name:f.name+'.html'); }
+  function exportActive(){ var f=activeFile(); if(!f) return; if(f._pending || f._error){ showToast('File is still loading \u2014 try again in a moment'); return; } if(f.binary){ download(dataURLtoBlob(f.content), f.name); return; } download(new Blob([fileData(f)],{type:'text/html'}), /\.html?$/i.test(f.name)?f.name:f.name+'.html'); }
   // A blob: page has this page's origin, and with it the notes API. So the file's own code
   // runs one frame deeper, in the sandbox of the preview.
   function sandboxedPage(f) {
@@ -1930,10 +1970,9 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     var slug=(S.title||'sandbox').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')||'sandbox';
     return ts+'_'+slug+'.zip';
   }
-  function dataURLtoBytes(d){ try{ var i=String(d).indexOf(','); var bin=atob(d.slice(i+1)); var arr=new Uint8Array(bin.length); for(var j=0;j<bin.length;j++) arr[j]=bin.charCodeAt(j); return arr; }catch(e){ return new Uint8Array(0); } }
   function makeZip(){
     var enc=new TextEncoder();
-    var entries=S.files.map(function(f){ return {nameB:enc.encode(zipPath(f)), data:(f.binary?dataURLtoBytes(f.content):enc.encode(f.content))}; });
+    var entries=S.files.map(function(f){ return {nameB:enc.encode(zipPath(f)), data:fileData(f)}; });
     var now=new Date();
     var dosTime=((now.getHours()&0x1f)<<11)|((now.getMinutes()&0x3f)<<5)|((now.getSeconds()/2)&0x1f);
     var dosDate=(((now.getFullYear()-1980)&0x7f)<<9)|(((now.getMonth()+1)&0xf)<<5)|(now.getDate()&0x1f);
@@ -2036,7 +2075,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
         ? '<input class="rn-input" data-rninput="file" data-id="'+fl.id+'" value="'+esc(fl.name)+'">'
         : '<span class="nm" data-rnname="file" data-id="'+fl.id+'" title="'+esc(fl.name)+'">'+esc(fl.name)+'</span>';
       var star = (S.templates && S.templates[fileType(fl.name)]===fl.id) ? '<span class="star" title="'+typeLabel(fileType(fl.name))+' template">'+SVG_STAR+'</span>' : '';
-      var lockFl = isFileReadonly(fl) ? '<span class="lock" title="Read-only">'+SVG_LOCK+'</span>' : '';
+      var lockFl = isFileReadonly(fl) ? '<span class="lock" title="'+readonlyReason(fl)+'">'+SVG_LOCK+'</span>' : '';
       var fico = (fl.binary && /^image\//.test(fl.mime||'')) ? SVG_IMAGE : SVG_FILE;
       return '<div class="'+cls2+'" draggable="true" data-row="file" data-id="'+fl.id+'" style="margin-left:'+(6+depth*16)+'px">'
         + '<span class="caret" style="cursor:default"></span>'
@@ -2136,7 +2175,9 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       inp.addEventListener('keydown', function(e){ if(e.key==='Enter') inp.blur(); if(e.key==='Escape'){ headerRenaming=false; renderEditorHeader(); } });
       inp.addEventListener('blur', function(){ var v=inp.value.trim(); if(v) placeFile(f, v, f.folderId); headerRenaming=false; save(); loadActiveIntoEditor(); updatePreview(); renderAll(); });
     } else {
-      host.innerHTML='<span class="fname" title="Double-click to rename">'+esc(f?f.name:'No snippet')+'</span>'+((f&&isFileReadonly(f))?'<span class="ro-pill">'+SVG_LOCK+'Read-only</span>':'');
+      const name = esc(f ? f.name : 'No snippet');
+      const pill = isFileReadonly(f) ? `<span class="ro-pill" title="${readonlyReason(f)}">${SVG_LOCK}<span>${f.original ? 'Not UTF-8: read-only' : 'Read-only'}</span></span>` : '';
+      host.innerHTML = `<span class="fname" title="${name}&#10;Double-click to rename">${name}</span>${pill}`;
       var sp=host.querySelector('.fname');
       if(f) sp.addEventListener('dblclick', function(){ headerRenaming=true; renderEditorHeader(); });
     }
@@ -2264,7 +2305,8 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       var tplItem = (fM && fM.binary) ? null : [isTpl?('Unmark '+tLab+' template'):('Mark as '+tLab+' template'),'tpl'];
       items=[['Rename','rename'],['Duplicate','dup'],['Download','download']];
       if(tplItem) items.push(tplItem);
-      items.push([(fM&&fM.readonly)?'Unlock':'Lock (read-only)','lock'],['Delete','delete|sep|danger']);
+      if(!fM || !fM.original) items.push([(fM&&fM.readonly)?'Unlock':'Lock (read-only)','lock']);
+      items.push(['Delete','delete|sep|danger']);
     }
     var pos = (menu.left!=null) ? ('top:'+menu.top+'px;left:'+menu.left+'px') : ('top:'+menu.top+'px;right:'+menu.right+'px');
     var html='<div class="backdrop" data-closemenu="1"></div><div class="popover" style="'+pos+'">';
@@ -2472,7 +2514,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     var host=document.getElementById('cm-host');
     host.innerHTML='<textarea id="fallback" spellcheck="false" style="position:absolute;inset:0;width:100%;height:100%;resize:none;border:0;outline:none;padding:12px 14px;background:var(--panel);color:var(--fg);font-family:\'JetBrains Mono\',monospace;font-size:13px;line-height:1.65;font-variant-ligatures:none;font-feature-settings:\'liga\' 0,\'calt\' 0"></textarea>';
     var ta=host.querySelector('#fallback'); var af=activeFile(); ta.value=(af&&af.content!=null)?af.content:''; ta.readOnly=isFileReadonly(af);
-    ta.addEventListener('input', function(){ var f=activeFile(); if(!f) return; if(isFileReadonly(f)||f._pending||f._error){ ta.value=f.content!=null?f.content:''; return; } f.content=ta.value; save(); clearTimeout(previewTimer); previewTimer=setTimeout(updatePreview,450); });
+    ta.addEventListener('input', function(){ var f=activeFile(); if(!f) return; if(isFileReadonly(f)||f._pending||f._error){ ta.value=f.content!=null?f.content:''; return; } f.content=keep_line_ends(f.content, ta.value); save(); clearTimeout(previewTimer); previewTimer=setTimeout(updatePreview,450); });
     ta.addEventListener('paste', function(e){ onDocPaste(e); });
     updatePreview();
   }

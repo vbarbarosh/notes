@@ -9,12 +9,14 @@ const html = fs.readFileSync(`${__dirname}/fs.html`, 'utf8');
 const script = [
     ['  var NOTE = null;', '  function blobToDataURL('],
     ['  function noteFile(', '  function noteFetchContent('],
+    ['  async function readFile(', '  function dataUrlBytes('],
     ['  function folderSegs(', '  function resolveRef('],
     ['  function folderById(', '  function folderChainReadonly('],
     ['  function splitExt(', '  function importFileObj('],
     ['  function zipPath(', '  function zipName('],
+    ['  function dataURLtoBytes(', '  function pngTextChunks('],
 ].map(v => html.slice(html.indexOf(v[0]), html.indexOf(v[1]))).join('\n');
-const format_save_error = fs.readFileSync(`${__dirname}/js/format-save-error.js`, 'utf8');
+const shared = ['format-save-error', 'decode-text'].map(v => fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8')).join('\n');
 
 describe('fs.html, saving to a note', function () {
     beforeEach(() => mock.timers.enable({apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 22)}));
@@ -39,6 +41,13 @@ describe('fs.html, saving to a note', function () {
             await pass(100);
         }
         assert.deepEqual(page.sent(), [`PUT a.txt ${'x'.repeat(50)}`]);
+    });
+    it('saves a text with the mark it had at its start', async function () {
+        const page = make_page({'a.txt': 'one'});
+        page.file('a.txt').has_bom = true;
+        page.type('a.txt', 'two');
+        await pass(800);
+        assert.deepEqual(page.sent(), ['PUT a.txt \uFEFFtwo']);
     });
     it('says why a save failed, and tries again ever less often until it gets through', async function () {
         const page = make_page({'a.txt': 'start'});
@@ -288,6 +297,25 @@ describe('fs.html, names', function () {
     });
 });
 
+describe('fs.html, bytes', function () {
+    it('gives back every byte of a file, whatever it is', async function () {
+        const page = make_page({});
+        const items = [
+            ['a.txt', '', {content: ''}],
+            ['a.txt', 'efbbbf610d0a62', {content: 'a\r\nb', has_bom: true}],
+            ['a.txt', 'cff0e8e2e5f2', {content: 'Привет', encoding: 'windows-1251', original: 'data:;base64,z/Do4uXy'}],
+            ['a.docx', '504b030414000600ff', {content: 'data:;base64,UEsDBBQABgD/', binary: true, mime: 'application/octet-stream'}],
+            ['a.png', '61', {content: 'data:;base64,YQ==', binary: true, mime: 'application/octet-stream'}],
+        ];
+        for (const [name, hex, expected] of items) {
+            const data = await page.readFile(new Blob([Buffer.from(hex, 'hex')]), name);
+            assert.deepEqual({...data}, expected);
+            assert.equal(Buffer.from(page.fileData(data)).toString('hex'), hex);
+        }
+        assert.equal(page.fileData({content: 'data:', binary: true}).length, 0);
+    });
+});
+
 // `answer(status, text)` answers the oldest request, null loses its connection, 'no answer' lets its time run out.
 // `sent()` gives what was sent since it was asked last. `close()` tells whether the page asked before it was closed.
 function make_page(texts)
@@ -302,10 +330,13 @@ function make_page(texts)
         AbortSignal: {timeout: v => page.limits.push(v)},
         Blob: Sent, Date, FormData: Form, URLSearchParams, clearTimeout, setTimeout,
         S: {files, folders},
+        TextDecoder, TextEncoder, Uint8Array, atob,
         app_fetch: fetch_later,
+        blobToDataURL: async v => `data:;base64,${Buffer.from(await v.arrayBuffer()).toString('base64')}`,
         fileById: v => files.find(vv => vv.id === v) || null,
         fileBytes: v => v.content.length,
-        fileIsBinary: () => false,
+        fileIsBinary: v => v.endsWith('.png'),
+        guessMime: () => 'application/octet-stream',
         headerRenaming: false,
         limits: [],
         loaded: [],
@@ -321,7 +352,7 @@ function make_page(texts)
         uid: () => `id${++ids}`,
         window: {addEventListener: add_listener},
     });
-    vm.runInContext(format_save_error, page);
+    vm.runInContext(shared, page);
     vm.runInContext(script, page);
     page.notePushSettings = function () {};
     page.noteFetchContent = function (f) {
@@ -394,7 +425,7 @@ function make_page(texts)
 class Sent
 {
     constructor(parts) {
-        this.text = parts.join('');
+        this.text = parts.map(v => new TextDecoder('utf-8', {ignoreBOM: true}).decode(v)).join('');
     }
     arrayBuffer() {
         return bytes_of(this.text);

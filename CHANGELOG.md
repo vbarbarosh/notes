@@ -102,6 +102,12 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   over the file that was there or was never saved. A new file no longer replaces
   one of the same name that another tab has put into the note.
 
+- A `.docx`, a `.sqlite` or a text in windows-1251 comes out of the files page as it
+  went in. Dropped there, copied or downloaded, it was damaged. Such a text can now
+  be read there, and not changed. An edit leaves the line ends of Windows as they
+  are, and in the tree of a JSON file the numbers of more than 16 digits. A file
+  that cannot be read is no longer added empty.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
