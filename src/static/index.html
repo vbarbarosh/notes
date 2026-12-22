@@ -960,6 +960,7 @@ const app = Vue.createApp({
             return {
                 note_uid: note.uid,
                 top: elem.getBoundingClientRect().top,
+                scroll_y: window.scrollY,
             };
         },
         restore_note_files_scroll_anchor: async function (anchor) {
@@ -970,13 +971,16 @@ const app = Vue.createApp({
             await new Promise(requestAnimationFrame);
             this.adjust_note_files_scroll_anchor(anchor);
         },
+        // Pictures may load long after the file was added: whoever has scrolled since
+        // stays where they are.
         adjust_note_files_scroll_anchor: function (anchor) {
             const elem = this.$refs.list?.note_elem(anchor.note_uid)?.querySelector('.note-files');
-            if (!elem) {
+            if (!elem || (window.scrollY !== anchor.scroll_y)) {
                 return;
             }
             const top = elem.getBoundingClientRect().top;
             window.scrollBy({top: top - anchor.top, left: 0, behavior: 'auto'});
+            anchor.scroll_y = window.scrollY;
         },
         watch_note_image_loads_for_scroll_anchor: function (anchor) {
             if (!anchor) {

@@ -59,6 +59,8 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - In a note, a list with numbers of three digits or more shows them whole: 1999
   was 99, and 100 was 00.
 - In the dark theme the head of a table in a note can be read.
+- After a picture is added to a long note, scrolling down to it no longer throws
+  you back up when it loads.
 
 ### Dependencies
 
