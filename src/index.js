@@ -9,6 +9,7 @@ const express_log = require('@vbarbarosh/express-helpers/src/express_log');
 const express_params = require('@vbarbarosh/express-helpers/src/express_params');
 const express_routes = require('./helpers/express/express_routes');
 const express_run = require('./helpers/express/express_run');
+const express_send_text = require('./helpers/express/express_send_text');
 const express_static_html = require('./helpers/express/express_static_html');
 const file_meta_cache = require('./helpers/file_meta_cache');
 const fs = require('fs');
@@ -184,7 +185,7 @@ function x_perf(req, res, next)
 // ALL /{*path}
 async function page404(req, res)
 {
-    res.status(404).send(`Page not found: ${req.path}`);
+    express_send_text(res, 404, `Page not found: ${req.path}`);
 }
 
 // GET /r/:note_uid → single-note page (files are served from /r/:note_uid/files/*)
@@ -200,7 +201,7 @@ async function note_page(req, res)
     }
 
     if (!await fs_exists(dir)) {
-        res.status(404).send(`Note not found: ${req.params.note_uid}`);
+        express_send_text(res, 404, `Note not found: ${req.params.note_uid}`);
         return;
     }
 
