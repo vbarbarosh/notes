@@ -83,6 +83,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - In that setup a terminal opens at `http://localhost:3000`, and at any other
   address once `AUTHWALL_PUBLIC_URL` in `.env` names it; it ended at once.
 
+- Hearts given to a track are kept: when they did not load, when you give two one
+  right after the other, when the notes are open in two tabs, and in a note
+  whose folder has a name. One not saved yet is pale; one that could not be
+  saved is taken back, and the page says so, with **Try again**.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

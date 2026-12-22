@@ -207,7 +207,7 @@ app.component('mini-player', {
                     <span
                         v-if="(track.heart_count > 0)"
                         v-bind:title="(track.heart_count + ' hearts')"
-                        class="mini-player-list-heart">
+                        v-bind:class="['mini-player-list-heart', {unsaved: track.is_heart_unsaved}]">
                         <svg class="mini-player-list-heart-icon" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M12 21s-7.2-4.35-9.55-8.85C.25 7.95 2.85 4 6.85 4c2.1 0 3.85 1.15 5.15 3.05C13.3 5.15 15.05 4 17.15 4c4 0 6.6 3.95 4.4 8.15C19.2 16.65 12 21 12 21z"/>
                         </svg>
@@ -1462,6 +1462,13 @@ css`
         font-size: 11px;
         font-weight: 700;
         align-self: center;
+        transition: opacity 0.2s;
+    }
+
+    /* Only when it takes a while: a heart saved at once does not flicker. */
+    .mini-player-list-heart.unsaved {
+        opacity: 0.4;
+        transition-delay: 0.3s;
     }
 
     .mini-player-list-heart-icon {

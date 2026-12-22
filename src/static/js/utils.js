@@ -298,6 +298,11 @@ function http_get_json(url, options)
     return http_data(axios.get(url, {responseType: 'json', ...options}));
 }
 
+function http_get_utf8(url, options)
+{
+    return http_data(axios.get(url, {responseType: 'text', ...options}));
+}
+
 function http_post_json(url, body, options)
 {
     return http_data(axios.post(url, body, {responseType: 'json', ...options}));

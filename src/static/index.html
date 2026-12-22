@@ -29,6 +29,8 @@
 <script src="https://unpkg.com/@xterm/addon-fit@0.11.0/lib/addon-fit.js"></script>
 <script src="js/utils.js"></script>
 <script src="js/apis.js"></script>
+<script src="js/in-turn.js"></script>
+<script src="js/hearts.js"></script>
 <script>
 const app = Vue.createApp({
     template: `
@@ -283,10 +285,21 @@ const app = Vue.createApp({
             terminal_job: null,
             pending_note_removals: [],
             pending_file_removals: [],
-            notes_hearts: {},
+            stored_hearts: {}, // by the uid of the note, as the note held them last
+            loaded_hearts: {}, // the same, not shown yet
+            unsaved_hearts: [], // given here, on their way to their notes
         };
     },
     computed: {
+        // A heart shows at once, and goes again when it could not be saved.
+        notes_hearts: function () {
+            const out = {...this.stored_hearts};
+            for (const unsaved_heart of this.unsaved_hearts) {
+                const {note_uid} = unsaved_heart;
+                out[note_uid] = hearts_add(out[note_uid], unsaved_heart);
+            }
+            return out;
+        },
         decorated_notes: function () {
             return decorate_note_links(this.notes.map(note => {
                 const parsed = parse_note_tags(note.body);
@@ -406,6 +419,7 @@ const app = Vue.createApp({
                             file_path: file.path,
                             sha256: file.sha256 || null,
                             heart_count: hearts.length,
+                            is_heart_unsaved: this.unsaved_hearts.some(v => (v.note_uid === note.uid) && (v.file_path === file.path)),
                         };
                     });
             });
@@ -448,81 +462,83 @@ const app = Vue.createApp({
         },
     },
     methods: {
-        hearts_path_for_note: function () {
-            return 'apps/mini-player/hearts.json';
-        },
-        hearts_url_for_note: function (note_uid) {
-            const path = this.hearts_path_for_note().split('/').map(encodeURIComponent).join('/');
-            return `/r/${encodeURIComponent(note_uid)}/files/${path}`;
-        },
-        fetch_note_hearts: async function (note_uid) {
-            try {
-                const res = await fetch(this.hearts_url_for_note(note_uid));
-                if (!res.ok) {
-                    return null;
+        // Each change of `stored_hearts` makes the whole list of notes anew: those
+        // of all notes are shown together.
+        refresh_hearts: async function () {
+            const key = 'hearts';
+            const uids = [];
+            for (const note of this.notes) {
+                const files = note.files || [];
+                const has_media = files.some(v => is_audio_file(v) || is_video_file(v));
+                if (has_media && (this.stored_hearts[note.uid] || files.some(v => v.path === HEARTS_PATH))) {
+                    uids.push(note.uid);
                 }
-                const data = await res.json();
-                if (!data || typeof data !== 'object' || typeof data.tracks !== 'object') {
-                    return null;
-                }
-                return data;
             }
-            catch (error) {
-                return null;
+            const errors = [];
+            await Promise.all(uids.map(v => this.load_hearts(v).catch(e => errors.push(e))));
+            this.show_loaded_hearts();
+            if (errors.length) {
+                failures_add({key, title: 'The hearts did not load', error: errors[0], retry: this.refresh_hearts});
+                return;
             }
+            failures_remove(key);
         },
-        load_all_hearts: async function () {
-            const media_notes = this.notes.filter(note => {
-                return (note.files || []).some(file => is_audio_file(file) || is_video_file(file));
-            });
-            const hearts_path = this.hearts_path_for_note();
-            const results = await Promise.all(media_notes.map(note => {
-                if (!(note.files || []).some(file => file.path === hearts_path)) {
-                    return null;
-                }
-                return this.fetch_note_hearts(note.uid);
-            }));
-            const next = {};
-            media_notes.forEach((note, i) => {
-                next[note.uid] = results[i] || {version: 1, tracks: {}};
-            });
-            this.notes_hearts = next;
+        load_hearts: async function (note_uid) {
+            const hearts = await hearts_load(note_uid);
+            this.loaded_hearts[note_uid] = hearts;
         },
-        save_note_hearts: async function (note_uid, data) {
-            const payload = JSON.stringify({version: 1, tracks: data.tracks || {}});
-            const blob = new Blob([payload], {type: 'application/json'});
-            const fd = new FormData();
-            fd.append('file', blob, this.hearts_path_for_note());
-            try {
-                await fetch(`/api/v1/notes/${encodeURIComponent(note_uid)}/files?overwrite=1`, {
-                    method: 'POST',
-                    body: fd,
-                });
-            }
-            catch (error) {
-                console.warn('hearts save error', error);
-            }
+        show_loaded_hearts: function () {
+            this.stored_hearts = {...this.stored_hearts, ...this.loaded_hearts};
+            this.loaded_hearts = {};
         },
-        heart_track: async function (note_uid, file_path, position, sha256) {
-            const current = this.notes_hearts[note_uid] || {version: 1, tracks: {}};
-            const existing_track = current.tracks[file_path] || {sha256: null, hearts: []};
-            const entry = {
+        heart_track: function (note_uid, file_path, position, sha256) {
+            const heart = {
                 at: new Date().toISOString(),
                 position: Number.isFinite(position) ? Number(position) : 0,
             };
-            const updated_track = {
-                sha256: sha256 || existing_track.sha256 || null,
-                hearts: [...(existing_track.hearts || []), entry],
-            };
-            const updated = {
-                version: 1,
-                tracks: {
-                    ...current.tracks,
-                    [file_path]: updated_track,
-                },
-            };
-            this.notes_hearts = {...this.notes_hearts, [note_uid]: updated};
-            await this.save_note_hearts(note_uid, updated);
+            return this.save_heart({note_uid, file_path, sha256, heart});
+        },
+        save_heart: async function (item) {
+            const {note_uid, file_path, heart} = item;
+            this.unsaved_hearts.push(item);
+            try {
+                const hearts = await hearts_save(item);
+                this.loaded_hearts[note_uid] = hearts;
+                this.show_loaded_hearts();
+            }
+            catch (error) {
+                item.is_sent = true;
+                failures_add({key: `heart:${note_uid}:${heart.at}`, title: `Heart not saved: ${file_path.split('/').pop()}`, error, retry: () => this.save_heart(item)});
+            }
+            finally {
+                this.unsaved_hearts = this.unsaved_hearts.filter(v => Vue.toRaw(v) !== item);
+            }
+        },
+        message_hearts_channel: async function (event) {
+            try {
+                await this.load_hearts(event.data);
+                this.show_loaded_hearts();
+            }
+            catch (error) {
+                console.warn('Could not refresh the hearts of', event.data, error);
+            }
+        },
+        // Hearts still on their way when the page closes are sent once more. Where
+        // it is not known what the note holds they are not: that would write over
+        // the hearts given before.
+        pagehide_window: function () {
+            this.show_loaded_hearts();
+            const uids = new Set(this.unsaved_hearts.map(v => v.note_uid));
+            for (const uid of uids) {
+                const files = this.notes.find(v => v.uid === uid)?.files || [];
+                if ((uid in this.stored_hearts) || !files.some(v => v.path === HEARTS_PATH)) {
+                    hearts_put_last(uid, this.notes_hearts[uid]);
+                }
+            }
+            // A page that comes back goes on with its requests.
+            for (const unsaved_heart of this.unsaved_hearts) {
+                unsaved_heart.is_sent = true;
+            }
         },
         note_has_hearts: function (note) {
             const tracks = this.notes_hearts[note.uid]?.tracks || {};
@@ -547,7 +563,7 @@ const app = Vue.createApp({
             this.notes = this.merge_notes_from_backend(notes);
             this.prune_selected_tags();
             this.prune_link_focus();
-            this.load_all_hearts();
+            this.refresh_hearts();
         },
         merge_notes_from_backend: function (notes) {
             const local_by_uid = new Map(this.notes.map(note => [note.uid, note]));
@@ -1039,12 +1055,16 @@ const app = Vue.createApp({
     },
     mounted: function () {
         document.addEventListener('click', this.close_tag_picker_on_outside_click);
+        window.addEventListener('pagehide', this.pagehide_window);
         window.addEventListener('pageshow', this.pageshow_window);
+        hearts_channel.addEventListener('message', this.message_hearts_channel);
         this.connect_jobs_events();
     },
     unmounted: function () {
         document.removeEventListener('click', this.close_tag_picker_on_outside_click);
+        window.removeEventListener('pagehide', this.pagehide_window);
         window.removeEventListener('pageshow', this.pageshow_window);
+        hearts_channel.removeEventListener('message', this.message_hearts_channel);
         this.disconnect_jobs_events();
     },
 });
