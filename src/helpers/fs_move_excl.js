@@ -11,23 +11,11 @@ async function fs_move_excl(source_file, target_file)
         if (error.code === 'EEXIST' || error.code === 'ENOENT') {
             throw error;
         }
-        // Another volume, or a file system without hard links.
-        await copy_excl(source_file, target_file);
-    }
-    await fs.promises.unlink(source_file);
-}
-
-async function copy_excl(source_file, target_file)
-{
-    try {
+        // Another volume, or a file system without hard links. A failed copy
+        // removes its own part; by then `target_file` may be another move's.
         await fs.promises.copyFile(source_file, target_file, fs.constants.COPYFILE_EXCL);
     }
-    catch (error) {
-        if (error.code !== 'EEXIST') {
-            await fs.promises.rm(target_file, {force: true});
-        }
-        throw error;
-    }
+    await fs.promises.unlink(source_file);
 }
 
 module.exports = fs_move_excl;

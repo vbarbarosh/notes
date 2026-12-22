@@ -35,6 +35,17 @@ describe('fs_move_excl', function () {
                 assert.equal(fs.readFileSync(path.join(root, 'target'), 'utf8'), 'content');
             });
 
+            it('leaves the file of another move that came first', async function () {
+                const other_link = fs.promises.link;
+                fs.promises.link = async function (source_file, target_file) {
+                    fs.renameSync(source_file, target_file);
+                    return other_link(source_file, target_file);
+                };
+                await assert.rejects(fs_move_excl(path.join(root, 'source'), path.join(root, 'target')), {code: 'ENOENT'});
+
+                assert.equal(fs.readFileSync(path.join(root, 'target'), 'utf8'), 'content');
+            });
+
             it('leaves both files alone when the name is taken', async function () {
                 fs.writeFileSync(path.join(root, 'target'), 'first');
                 await assert.rejects(fs_move_excl(path.join(root, 'source'), path.join(root, 'target')), {code: 'EEXIST'});
