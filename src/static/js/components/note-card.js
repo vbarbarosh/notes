@@ -38,7 +38,7 @@ app.component('note-card', {
              v-on:drop="drop_note"
              v-bind:class="{dropping: dropping, active: (activeUid === note.uid)}"
              class="note-card">
-            <h2 class="rel flex-row-center gap5">
+            <h2 class="rel flex-row-c gap5">
                 <note-calendar v-bind:value="note.uid" v-bind:data-u="note.uid" class="abs w64 h64" style="top:-32px;left:-96px;" />
                 <a v-bind:href="note.prefix" class="note-date" title="Open this note">{{ format_note_uid_date(note.uid) }}</a>
                 <span v-if="note.name" class="note-header-separator">•</span>

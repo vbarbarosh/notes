@@ -152,11 +152,6 @@ body {
 }
 
 .max-w600 { max-width: 600px; }
-.gap5 { gap: 5px; }
-.gap10 { gap: 10px; }
-.gap15 { gap: 15px; }
-.gap20 { gap: 20px; }
-.gap25 { gap: 25px; }
 
 .note-card {
     background: var(--color-surface);

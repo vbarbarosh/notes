@@ -48,6 +48,8 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
   ffmpeg 9.1 in place of 7.1, tor 0.4.9.18.
+- The drawings of the files page open in Excalidraw 0.18. Vue 3.5.48, jQuery 4.1,
+  axios 1.22 and the other libraries of the pages are the newest.
 
 ## 1.1.0, 2026/12/22
 
