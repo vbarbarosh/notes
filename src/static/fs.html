@@ -638,6 +638,10 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     const bytes = ops.reduce((a, v) => a + noteOpBytes(v), 0);
     return (bytes <= NOTE_KEEPALIVE_MAX_BYTES) && ((ops.length === 1) || !ops.some(v => v.op === 'move'));
   }
+  // A drawing was changed, and draw.io has not made the picture yet that it is saved in.
+  function noteAwaitsPicture() {
+    return !!NOTE && !!S && !noteBlocked && S.files.some(v => v._xml);
+  }
   function noteOpBytes(o) {
     const around = 500; // the form around the file
     switch (o.op) {
@@ -650,13 +654,16 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     return around;
   }
   window.addEventListener('beforeunload', function (event) {
+    excaliFlush();
+    drawioFlush();
     const ops = noteOps();
-    if (ops.length && (noteFailure || noteIsSlow || !noteCanSendLast(ops))) {
+    if (noteAwaitsPicture() || (ops.length && (noteFailure || noteIsSlow || !noteCanSendLast(ops)))) {
       noteSaveNow();
       event.preventDefault();
     }
   });
   window.addEventListener('pagehide', function () {
+    excaliFlush();
     const ops = noteOps();
     const keepalive = noteCanSendLast(ops);
     for (const o of ops) {
@@ -807,14 +814,14 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function dataUrlBytes(d){ var i=String(d||'').indexOf(','); if(i<0) return 0; var b64=d.slice(i+1); var pad=/==$/.test(b64)?2:(/=$/.test(b64)?1:0); return Math.max(0, Math.floor(b64.length*3/4)-pad); }
   function humanSize(n){ if(!n) return ''; var u=['B','KB','MB','GB']; var i=0; while(n>=1024&&i<u.length-1){ n/=1024; i++; } return (i?n.toFixed(1):n)+' '+u[i]; }
   function dataURLtoBlob(d){ try{ var i=d.indexOf(','); var mime=(d.slice(0,i).match(/data:([^;]+)/)||[])[1]||'application/octet-stream'; var bin=atob(d.slice(i+1)); var arr=new Uint8Array(bin.length); for(var k=0;k<bin.length;k++) arr[k]=bin.charCodeAt(k); return new Blob([arr],{type:mime}); }catch(e){ return new Blob([String(d)]); } }
-  function binaryPreviewDoc(f){
+  function binaryPreviewDoc(f, note = ''){
     var src=f.content, mime=f.mime||'', dark=S.theme==='dark';
     var vs=viewState[f.id]||{};
     var base=dark?'#1b1e24':'#e7eaee', sq=dark?'#23272e':'#ffffff', sh=dark?'0 6px 30px rgba(0,0,0,.5)':'0 6px 24px rgba(0,0,0,.18)', muted=dark?'#9aa3b2':'#5b636e';
     var shell=function(inner,extra){ return '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%}body{display:grid;place-items:center;background:'+base+';background-image:linear-gradient(45deg,'+sq+' 25%,transparent 25%),linear-gradient(-45deg,'+sq+' 25%,transparent 25%),linear-gradient(45deg,transparent 75%,'+sq+' 75%),linear-gradient(-45deg,transparent 75%,'+sq+' 75%);background-size:22px 22px;background-position:0 0,0 11px,11px -11px,-11px 0}img,video{max-width:100%;max-height:100%;box-shadow:'+sh+'}img{cursor:zoom-in}body.zoom{display:block;height:auto;min-height:100%}img.zoom{max-width:none;max-height:none;cursor:zoom-out;display:block}</style></head><body'+(vs.iz&&/^image\//.test(mime)?' class="zoom"':'')+'>'+inner+(extra||'')+'</body></html>'; };
     var mediaJs=SO+'(function(){var md=document.getElementById("md");if(!md)return;var T='+(typeof vs.mt==='number'?vs.mt:0)+';if(T>0)md.addEventListener("loadedmetadata",function(){try{md.currentTime=T;}catch(e){}});var mt;md.addEventListener("timeupdate",function(){clearTimeout(mt);mt=setTimeout(function(){try{parent.postMessage({__sbmt:1,t:md.currentTime},"*");}catch(e){}},500);});})();'+SC;
     var imgJs=SO+'(function(){var im=document.getElementById("im");if(!im)return;im.addEventListener("click",function(){var z=!document.body.classList.contains("zoom");document.body.classList.toggle("zoom",z);im.classList.toggle("zoom",z);if(!z)window.scrollTo(0,0);try{parent.postMessage({__sbiz:1,z:z},"*");}catch(e){}});})();'+SC;
-    if(/^image\//.test(mime)) return shell('<img id="im" src="'+src+'" alt=""'+(vs.iz?' class="zoom"':'')+'>', imgJs);
+    if(/^image\//.test(mime)) return shell('<img id="im" src="'+src+'" alt=""'+(vs.iz?' class="zoom"':'')+'>' + (note && `<div style="position:fixed;bottom:12px;padding:4px 10px;border-radius:6px;font:12.5px/1.5 system-ui,sans-serif;color:${muted};background:${base}">${note}</div>`), imgJs);
     if(/^video\//.test(mime)) return shell('<video id="md" src="'+src+'" controls></video>', mediaJs);
     if(/^audio\//.test(mime)) return shell('<audio id="md" src="'+src+'" controls style="background:#fff;border-radius:30px"></audio>', mediaJs);
     if(mime==='application/pdf') return '<!doctype html><html style="height:100%"><body style="margin:0;height:100%;background:'+base+'"><embed src="'+src+'" type="application/pdf" style="width:100%;height:100%;border:0"></body></html>';
@@ -1350,12 +1357,18 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   var JSON_FRAME_JS = 'import { createJSONEditor } from "https://cdn.jsdelivr.net/npm/vanilla-jsoneditor@3/standalone.js";'
     /* JSON.parse rounds a number of more than 16 digits, and a change anywhere in the file would save it so */
     +'import { parse, stringify } from "https://cdn.jsdelivr.net/npm/lossless-json@4.3.4/+esm";'
-    +'var editor=null,preferredMode="tree";'
-    +'function emit(c){var t=(c&&c.text!==undefined)?c.text:stringify(c.json,null,4);try{parent.postMessage({__sbedit:1,kind:"json",text:t},"*");}catch(e){}}'
+    + 'var editor = null, preferredMode = "tree", fileId = null, told = "";'
+    + 'function emit(c) { told = c.text !== undefined ? c.text : stringify(c.json, null, 4); parent.postMessage({__sbedit: 1, id: fileId, kind: "json", text: told}, "*"); }'
+    + 'function isSameText(a, b) { return a.replace(/\\r\\n?/g, "\\n") === b.replace(/\\r\\n?/g, "\\n"); }'
     +'function build(content,ro){editor=createJSONEditor({target:document.getElementById("je"),props:{content:content,mode:preferredMode,readOnly:!!ro,indentation:4,parser:{parse:parse,stringify:stringify},onChange:function(u){emit(u);},onChangeMode:function(m){preferredMode=m;try{parent.postMessage({__sbmode:1,mode:m},"*");}catch(e){}}}});}'
     +'function scroller(){var el=document.querySelector(".jse-contents");if(el&&el.scrollHeight>el.clientHeight)return el;var best=null,m=0;var all=document.querySelectorAll("*");for(var i=0;i<all.length;i++){var d=all[i].scrollHeight-all[i].clientHeight;if(d>m){m=d;best=all[i];}}return best;}'
-    +'var st;document.addEventListener("scroll",function(e){clearTimeout(st);st=setTimeout(function(){var sc=e.target&&e.target.scrollTop!=null?e.target:scroller();if(sc)try{parent.postMessage({__jfscroll:1,top:sc.scrollTop||0,left:sc.scrollLeft||0},"*");}catch(err){}},150);},true);'
-    +'window.addEventListener("message",function(e){var d=e.data;if(!d||d.__jf!==1)return;if(d.type==="theme"){document.body.classList.toggle("jse-theme-dark",!!d.dark);return;}if(d.type==="load"){document.body.classList.toggle("jse-theme-dark",!!d.dark);if(d.mode)preferredMode=d.mode;try{parse(d.text||"");}catch(e){preferredMode="text";}var content={text:d.text!=null?d.text:""};try{if(!editor){build(content,d.readonly);}else{editor.updateProps({readOnly:!!d.readonly,mode:preferredMode});editor.update(content);}}catch(err){document.getElementById("je").textContent=String(err&&err.message||err);}if(d.scroll){setTimeout(function(){var sc=scroller();if(sc){sc.scrollTop=d.scroll.top||0;sc.scrollLeft=d.scroll.left||0;}},150);}}});'
+    +'var st;document.addEventListener("scroll",function(e){clearTimeout(st);st=setTimeout(function(){var sc=e.target&&e.target.scrollTop!=null?e.target:scroller();if(sc)try{parent.postMessage({__jfscroll:1,id:fileId,top:sc.scrollTop||0,left:sc.scrollLeft||0},"*");}catch(err){}},150);},true);'
+    +'window.addEventListener("message",function(e){var d=e.data;if(!d||d.__jf!==1)return;if(d.type==="theme"){document.body.classList.toggle("jse-theme-dark",!!d.dark);return;}if(d.type==="load"){document.body.classList.toggle("jse-theme-dark",!!d.dark);'
+    // The same text again, after a lock or a new name: the cursor stays, and what can be undone.
+    + 'if (editor && d.id === fileId && isSameText(d.text, told)) { editor.updateProps({readOnly: !!d.readonly}); return; }'
+    // Each file has an editor of its own: the last one tells on its way out what was typed a moment ago, and an undo in this one does not bring its text back.
+    + 'if (editor) { editor.destroy(); editor = null; document.getElementById("je").textContent = ""; } fileId = d.id; told = d.text;'
+    + 'if(d.mode)preferredMode=d.mode;try{parse(d.text||"");}catch(e){preferredMode="text";}try{build({text:d.text},d.readonly);}catch(err){document.getElementById("je").textContent=String(err&&err.message||err);}if(d.scroll){setTimeout(function(){var sc=scroller();if(sc){sc.scrollTop=d.scroll.top||0;sc.scrollLeft=d.scroll.left||0;}},150);}}});'
     +'parent.postMessage({__jfready:1},"*");';
   function jsonFrameDoc(){
     return '<!doctype html><html><head><meta charset="utf-8">'
@@ -1369,21 +1382,29 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function jsonFrameInit(){ var ifr=document.getElementById('json-frame'); if(ifr.getAttribute('data-init')) return; ifr.setAttribute('data-init','1'); ifr.srcdoc=jsonFrameDoc(); }
   function jsonLoad(f){
     jsonFrameInit();
-    var msg={__jf:1,type:'load',text:f.content||'',readonly:isFileReadonly(f),dark:S.theme==='dark',mode:S.jsonMode||'tree',scroll:(viewState[f.id]&&viewState[f.id].js)||null};
+    var msg={__jf:1,type:'load',id:f.id,text:f.content||'',readonly:isFileReadonly(f),dark:S.theme==='dark',mode:S.jsonMode||'tree',scroll:(viewState[f.id]&&viewState[f.id].js)||null};
     if(jsonFrameReady){ try{ document.getElementById('json-frame').contentWindow.postMessage(msg,'*'); }catch(e){} }
     else pendingJson=msg;
   }
-  function jsonErrDoc(err){
-    var dark=S.theme==='dark';
-    return '<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:ui-monospace,SFMono-Regular,monospace;background:'+(dark?'#0d1014':'#fff')+'"><div style="padding:18px 20px;font-weight:600;color:#ef4444">Invalid JSON</div><pre style="padding:0 20px 20px;white-space:pre-wrap;color:'+(dark?'#e7eaf0':'#1f2328')+'">'+esc(err&&err.message||err)+'</pre></body>';
-  }
 
   /* persistent draw.io editor frame */
-  var drawioInited=false, drawioAwaitInit=false, drawioTheme=null;
+  var drawioInited=false, drawioAwaitInit=false;
+  // draw.io does not say which file a change is of. It is of the one held, and the next one is held
+  // only when draw.io tells that it has loaded it.
+  let drawioHeldId = null;
+  let drawioIsOpening = false; // a file is on its way there
+  const drawioAsked = new Map(); // for each file the number of the picture asked for last
+  let drawioNumber = 0;
+  // Of a file that is no drawing, draw.io says so and keeps the drawing from before: the next change
+  // would save that one over the file. So this one goes before each file, and when it is still there
+  // afterwards, the file was not opened.
+  const DRAWIO_NOTHING_ID = 'id="nothing-opened"'; // a text in a shape has no quotes of its own there
+  const DRAWIO_NOTHING = `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell ${DRAWIO_NOTHING_ID} parent="1"/></root></mxGraphModel>`;
+  const drawioRefused = new WeakMap(); // the files that were not opened, each with what was in it then
   var EMPTY_MX='<mxGraphModel dx="800" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>';
   function drawioLoadMsg(f){
-    var xml=''; try{ xml=extractDrawioXml(f)||''; }catch(e){}
-    var m={action:'load', xml:(xml||EMPTY_MX), autosave:1, diffSync:true};
+    var xml=''; try{ xml=f._xml||extractDrawioXml(f)||''; }catch(e){}
+    var m={action:'load', xml:(xml||EMPTY_MX), autosave:1, diffSync:true, dark:S.theme==='dark'};
     var vp=viewState[f.id]&&viewState[f.id].dz;
     if(vp&&vp.s){
       m.scale=vp.s;
@@ -1393,20 +1414,68 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     }
     return m;
   }
-  function drawioLoad(f){
-    drawioState={fileId:f.id, name:f.name, binary:!!f.binary};
-    clearTimeout(drawioExportTimer);
-    var ifr=document.getElementById('drawio-frame');
-    if(drawioInited && drawioTheme!==S.theme){ drawioInited=false; ifr.removeAttribute('src'); }
-    if(!drawioInited){ drawioInited=true; drawioAwaitInit=true; drawioTheme=S.theme; var dark=S.theme==='dark'; ifr.src='https://embed.diagrams.net/?embed=1&proto=json&spin=1&libraries=1&autosave=1&noSaveBtn=1&noExitBtn=1&ui='+(dark?'dark':'kennedy'); }
-    else { try{ ifr.contentWindow.postMessage(JSON.stringify(drawioLoadMsg(f)), '*'); }catch(_){} }
+  // What is open stays as it is: another file that has come, or a new name, does not end what is
+  // being typed in it.
+  function drawioLoad(f) {
+    const data = f._xml || f.content;
+    if (drawioState?.fileId === f.id && drawioState.data === data && drawioState.theme === S.theme) {
+      return;
+    }
+    drawioFlush();
+    drawioState = {fileId: f.id, data, theme: S.theme};
+    if (!drawioInited) {
+      drawioInited = true;
+      drawioAwaitInit = true;
+      document.getElementById('drawio-frame').src = `https://embed.diagrams.net/?embed=1&proto=json&spin=1&libraries=1&autosave=1&noSaveBtn=1&noExitBtn=1&ui=${S.theme === 'dark' ? 'dark' : 'kennedy'}`;
+    }
+    else if (!drawioAwaitInit) {
+      drawioOpen(f);
+    }
   }
+  function drawioOpen(f) {
+    drawioIsOpening = true;
+    drawioPost({action: 'load', xml: DRAWIO_NOTHING});
+    drawioPost(drawioLoadMsg(f));
+    drawioPost({action: 'export', format: 'xml', fileId: f.id});
+    if (f._xml) {
+      drawioAskPicture(f);
+    }
+  }
+  function drawioPost(message) {
+    document.getElementById('drawio-frame').contentWindow.postMessage(JSON.stringify(message), '*');
+  }
+  // What draw.io has not told yet: a name that is being typed in a shape, which the first message
+  // makes a change, and the picture. It does all in turn, so what is asked for before the next file
+  // goes to it is still of this one.
+  function drawioFlush() {
+    const f = drawioState && !drawioAwaitInit && fileById(drawioState.fileId);
+    if (f) {
+      drawioPost({action: 'resetEditor'});
+      drawioAskPicture(f);
+    }
+  }
+  // An .svg or a .png with a drawing in it is made by draw.io. Until its answer is here, `_xml` of
+  // the file is the drawing as it was told last. The answer repeats the request, and so tells which
+  // file it is of.
+  function drawioAskPicture(f) {
+    clearTimeout(drawioExportTimer);
+    drawioExportTimer = null;
+    const ext = drawioPictureExt(f);
+    if (ext) {
+      drawioAsked.set(f.id, ++drawioNumber);
+      drawioPost({action: 'export', format: `xml${ext}`, fileId: f.id, number: drawioNumber});
+    }
+  }
+  function drawioPictureExt(f) {
+    return f.name.match(/\.drawio\.(svg|png)$/i)?.[1].toLowerCase();
+  }
+  // A click beside the frame: another file, a lock, a download may be next.
+  window.addEventListener('focus', drawioFlush);
   /* poll the editor for viewport (scale/translate ride on every export reply) */
   setInterval(function(){
     if(!drawioState || drawioAwaitInit) return;
     var f=fileById(drawioState.fileId); if(!f || f._pending || f._error) return;
-    var ifr=document.getElementById('drawio-frame'); if(!ifr) return;
-    try{ ifr.contentWindow.postMessage(JSON.stringify({action:'export', format:'xml'}), '*'); }catch(e){}
+    drawioPost({action: 'export', format: 'xml', fileId: f.id});
   }, 3000);
   var drawioVpSaveTimer=null;
   function svgFromExport(data){
@@ -1432,12 +1501,35 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     return null;
   }
   function handleDrawioMsg(e, d){
-    var ifr=document.getElementById('drawio-frame'); if(!ifr) return;
-    if(e.source!==ifr.contentWindow) return;
-    if(!drawioState) return;
-    var post=function(o){ try{ ifr.contentWindow.postMessage(JSON.stringify(o), '*'); }catch(_){} };
-    var f=fileById(drawioState.fileId); if(!f) return;
-    if(d.event!=='load' && typeof d.scale==='number' && !f._pending && !f._error){
+    if (!isFrom(e, 'drawio-frame')) {
+      return;
+    }
+    if (d.event === 'init') {
+      drawioAwaitInit = false;
+      const first = drawioState && fileById(drawioState.fileId);
+      if (first) {
+        drawioOpen(first);
+      }
+      return;
+    }
+    const is_nothing = !!d.xml && d.xml.includes(DRAWIO_NOTHING_ID);
+    if (d.event === 'load') {
+      drawioHeldId = (is_nothing || !drawioState) ? null : drawioState.fileId;
+      drawioIsOpening = is_nothing;
+      return;
+    }
+    const f = fileById(d.event === 'export' ? d.message?.fileId : drawioHeldId);
+    if (!f || f._pending || f._error) {
+      return;
+    }
+    if (is_nothing) {
+      drawioRefused.set(f, f.content);
+      if (f === activeFile()) {
+        updatePreview();
+      }
+      return;
+    }
+    if(typeof d.scale==='number'){
       var vz=(viewState[f.id]=viewState[f.id]||{}), dz=vz.dz||(vz.dz={}), chg=false;
       if(dz.s!==d.scale){ dz.s=d.scale; chg=true; }
       if(d.containerSize && d.containerSize.width && (dz.cw!==d.containerSize.width || dz.ch!==d.containerSize.height)){ dz.cw=d.containerSize.width; dz.ch=d.containerSize.height; chg=true; }
@@ -1449,23 +1541,46 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       if(fp && (dz.fx!==fp.x || dz.fy!==fp.y)){ dz.fx=fp.x; dz.fy=fp.y; chg=true; }
       if(chg){ clearTimeout(drawioVpSaveTimer); drawioVpSaveTimer=setTimeout(save, 1200); }
     }
-    if(d.event==='init'){ if(!drawioAwaitInit) return; drawioAwaitInit=false;
-      post(drawioLoadMsg(f)); return; }
-    if(isFileReadonly(f) || f._pending || f._error) return;
-    if(d.event==='autosave' || d.event==='save'){
-      /* decide by NAME: .drawio.svg/.drawio.png must round-trip through export so the
-         svg/png wrapper is regenerated; raw xml is only valid inside plain .drawio/.drawio.xml */
-      var nm=drawioState.name;
-      if(/\.drawio\.(svg|png)$/i.test(nm)){ clearTimeout(drawioExportTimer); drawioExportTimer=setTimeout(function(){ post({action:'export', format:/\.svg$/i.test(nm)?'xmlsvg':'xmlpng'}); }, 1000); }
-      else if(typeof d.xml==='string' && d.xml!==''){ f.content=d.xml; save(); refreshPreviewLabel(); }
-      post({action:'status', modified:false});
+    if (d.event === 'autosave' || d.event === 'save') {
+      if (drawioPictureExt(f)) {
+        f._xml = d.xml;
+        if (drawioState?.fileId === f.id) {
+          clearTimeout(drawioExportTimer);
+          drawioExportTimer = setTimeout(drawioAskPicture, 1000, f);
+        }
+      }
+      else if (d.xml) {
+        Object.assign(f, {content: d.xml, binary: false, mime: ''});
+        delete f._xml; // it may have been an .svg or a .png a moment ago
+      }
+      drawioSaved(f);
+      if (drawioIsOpening && drawioState?.fileId === f.id) {
+        drawioOpen(f); // it was sent there once more, as it was before this change
+      }
+      drawioPost({action: 'status', modified: false});
       return;
     }
-    if(d.event==='export'){ var data=d.data||'';
-      if(/^data:image\/png/i.test(data)){ f.content=data; f.binary=true; f.mime='image/png'; save(); refreshPreviewLabel(); }
-      else if(/^data:image\/svg/i.test(data) || /^</.test(data)){ f.content=svgFromExport(data); f.binary=false; f.mime=''; save(); refreshPreviewLabel(); }
-      return;
+    if (d.event === 'export' && d.data && f._xml) {
+      const is_png = d.data.startsWith('data:image/png');
+      if (!is_png && !/^(data:image\/svg|<)/i.test(d.data)) {
+        return; // a picture that could not be made
+      }
+      Object.assign(f, is_png ? {content: d.data, binary: true, mime: 'image/png'} : {content: svgFromExport(d.data), binary: false, mime: ''});
+      if (drawioAsked.get(f.id) === d.message.number && !(drawioExportTimer && drawioState?.fileId === f.id)) {
+        delete f._xml; // nothing was changed since
+      }
+      drawioSaved(f);
     }
+  }
+  function drawioSaved(f) {
+    if (drawioState?.fileId === f.id) {
+      drawioState.data = f._xml || f.content;
+    }
+    else if (f === activeFile()) {
+      updatePreview(); // locked since: its preview was made without this change
+    }
+    save();
+    refreshPreviewLabel();
   }
   /* Excalidraw editor (self-contained srcdoc frame) */
   var EXCALI_VER = '0.18.1';
@@ -1501,11 +1616,21 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       +'var appState=Object.assign({},init.appState||{});delete appState.collaborators;appState.theme=THEME;'
       +'if(VP){appState.scrollX=VP.x;appState.scrollY=VP.y;appState.zoom={value:VP.z};}'
       +'var scene={elements:init.elements||[],appState:appState,files:init.files||{},scrollToContent:VP?false:true};'
-      +'var t=null,vt=null,lastJson=null;'
+      // Until one touches the drawing, a change is Excalidraw's own, as when a font has come: a file
+      // that is only looked at stays as it is.
+      + 'var t = null, vt = null, last = null, told = null, touched = false;'
+      + '["pointerdown", "keydown", "paste", "drop"].forEach(function (name) { window.addEventListener(name, touch, true); });'
+      + 'function touch() { if (!touched && last) { touched = true; takeChange(); } }'
       +'function onChange(elements,state,files){'
       +'if(RO)return;'
       +'clearTimeout(vt);vt=setTimeout(function(){try{parent.postMessage({__excali:1,fileId:FID,vx:state.scrollX,vy:state.scrollY,vz:(state.zoom&&state.zoom.value)||1},"*");}catch(_){}},400);'
-      +'clearTimeout(t);t=setTimeout(function(){var json;try{json=Ex.serializeAsJSON(elements,state,files,"local");}catch(e){return;}if(json===lastJson)return;lastJson=json;try{parent.postMessage({__excali:1,fileId:FID,json:json},"*");}catch(_){}}, 500);}'
+      + 'last = [elements, state, files]; if (touched) { clearTimeout(t); t = setTimeout(tell, 500); } }'
+      // What was drawn since the page was told last. The page takes it before it shows another file or is closed.
+      + 'window.takeChange = function () { clearTimeout(t); if (!touched || !last) return null;'
+      + 'var json = Ex.serializeAsJSON(last[0], last[1], last[2], "local"); last = null; if (json === told) return null;'
+      + 'told = json; return {__excali: 1, fileId: FID, json: json}; };'
+      + 'function tell() { var change = takeChange(); if (change) parent.postMessage(change, "*"); }'
+      + 'window.addEventListener("blur", tell);'
       +'var api=null;function onAPI(a){api=a;setTimeout(function(){try{api.refresh();}catch(e){}},50);}'
       +'var root=RD.createRoot(document.getElementById(\"root\"));'
       +'root.render(R.createElement(Ex.Excalidraw,{initialData:scene,onChange:onChange,excalidrawAPI:onAPI,viewModeEnabled:RO,theme:THEME,UIOptions:{canvasActions:{loadScene:false,saveToActiveFile:false}}}));'
@@ -1527,15 +1652,56 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   }
   var excaliVpTimer=null;
   function handleExcaliMsg(d){
-    if(!excaliState) return;
     var f=fileById(d.fileId); if(!f) return;
     if(f._pending || f._error) return;
-    if(isFileReadonly(f)) return;
     if(typeof d.vx==='number'){ (viewState[f.id]=viewState[f.id]||{}).ex={x:d.vx, y:d.vy||0, z:d.vz||1}; clearTimeout(excaliVpTimer); excaliVpTimer=setTimeout(save, 1200); return; }
     if(typeof d.json==='string'){ f.content=d.json; save(); refreshPreviewLabel(); }
   }
+  // What was drawn a moment ago is still in its frame.
+  function excaliFlush() {
+    const change = document.getElementById('excalidraw-frame').contentWindow.takeChange?.();
+    if (change) {
+      handleExcaliMsg(change);
+    }
+  }
+  // Why Excalidraw cannot open this text, if it cannot.
+  function excalidrawError(text) {
+    if (!text.trim()) {
+      return '';
+    }
+    try {
+      const {type, elements} = JSON.parse(text) || {};
+      return (Array.isArray(elements) || (type === 'excalidraw' && !elements)) ? '' : 'There is no drawing in it.';
+    }
+    catch (error) {
+      return error.message;
+    }
+  }
+  // An editor that cannot open a file shows an empty drawing in its place, and would save it over the
+  // file: such a file gets none. A file with nothing in it is a new drawing.
+  function drawingError(f) {
+    if (isExcalidraw(f.name)) {
+      return excalidrawError(f.content);
+    }
+    if (isDrawio(f.name) && fileBytes(f) && (drawioRefused.get(f) === f.content || extractDrawioXml(f) === null)) {
+      return 'It is not a diagram, or a damaged one.';
+    }
+    return '';
+  }
+  function noDrawingDoc(f, error) {
+    const picture = fileToImgURL(f);
+    if (picture) {
+      const mime = f.mime || 'image/svg+xml';
+      return binaryPreviewDoc({...f, content: picture, mime}, 'No draw.io drawing in this picture: it can only be looked at');
+    }
+    const [bg, fg, muted] = S.theme === 'dark' ? ['#0d1014', '#e7eaf0', '#9aa3b2'] : ['#fff', '#1f2328', '#5b636e'];
+    return `<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;place-content:center;gap:10px;padding:0 24px;box-sizing:border-box;text-align:center;overflow-wrap:anywhere;font:14px/1.5 system-ui,sans-serif;color:${muted};background:${bg}">`
+      + `<b style="font-size:16px;color:${fg}">${isExcalidraw(f.name) ? 'Excalidraw' : 'draw.io'} cannot open this file</b><span>${esc(error)}</span>`
+      + '<span>The file is left as it is. To see its text and mend it, give it a name that ends in .txt.</span></body>';
+  }
 
   function updatePreview(){
+    excaliFlush();
     var f = activeFile();
     logs = [];
     capturePreviewScroll();
@@ -1546,9 +1712,11 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       renderConsole(); return;
     }
     const has_editor = f && (!f.binary || /\.png$/i.test(f.name)); // what is no text has none, whatever its name; but a drawing may be a PNG
-    if(has_editor && isDrawio(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('drawio'); drawioLoad(f); renderConsole(); return; }
+    const error = has_editor ? drawingError(f) : '';
+    if(has_editor && !error && isDrawio(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('drawio'); drawioLoad(f); renderConsole(); return; }
+    drawioFlush();
     drawioState=null;
-    if(has_editor && isExcalidraw(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('excalidraw'); excalidrawLoad(f); renderConsole(); return; }
+    if(has_editor && !error && isExcalidraw(f.name) && !isFileReadonly(f)){ previewShownId=null; showFrame('excalidraw'); excalidrawLoad(f); renderConsole(); return; }
     excaliState=null;
     if(has_editor && isJson(f.name)){ previewShownId=null; showFrame('json'); jsonLoad(f); renderConsole(); return; }
     showFrame('preview');
@@ -1558,6 +1726,11 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       try{ w.postMessage({__sbrestore:1, x:pv.x, y:pv.y}, '*'); }catch(e){}
     };
     previewShownId = f ? f.id : null;
+    if (error) {
+      ifr.srcdoc = injectConsole(noDrawingDoc(f, error));
+      renderConsole();
+      return;
+    }
     if(f && isDrawio(f.name)){ ifr.srcdoc = drawioPreviewDoc(f); renderConsole(); return; }
     if(has_editor && isExcalidraw(f.name)){ previewShownId=null; ifr.srcdoc = excalidrawDoc(f, true); renderConsole(); return; }
     if(f && f.binary){ ifr.srcdoc = injectConsole(binaryPreviewDoc(f)); renderConsole(); return; }
@@ -1588,12 +1761,12 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(raw && raw.__sbscroll===1){ if(previewShownId!=null){ (viewState[previewShownId]=viewState[previewShownId]||{}).pv={x:raw.x||0,y:raw.y||0}; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save,400); } return; }
     if(raw && raw.__sbiz===1){ if(previewShownId!=null){ (viewState[previewShownId]=viewState[previewShownId]||{}).iz=!!raw.z; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 800); } return; }
     if(raw && raw.__sbmt===1){ if(previewShownId!=null && typeof raw.t==='number'){ (viewState[previewShownId]=viewState[previewShownId]||{}).mt=raw.t; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 1500); } return; }
-    if(raw && raw.__jfscroll===1){ var jf=activeFile(); if(jf && isJson(jf.name)){ (viewState[jf.id]=viewState[jf.id]||{}).js={top:raw.top||0,left:raw.left||0}; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 1000); } return; }
+    if(raw && raw.__jfscroll===1){ var jf=fileById(raw.id); if(jf && isJson(jf.name)){ (viewState[jf.id]=viewState[jf.id]||{}).js={top:raw.top||0,left:raw.left||0}; clearTimeout(pvSaveTimer); pvSaveTimer=setTimeout(save, 1000); } return; }
     if(raw && raw.__jfready===1){ jsonFrameReady=true; if(pendingJson){ try{ document.getElementById('json-frame').contentWindow.postMessage(pendingJson,'*'); }catch(_){} pendingJson=null; } return; }
     if(raw && raw.__sbmode===1 && typeof raw.mode==='string'){ S.jsonMode=raw.mode; save(); return; }
-    if(raw && raw.__sbedit===1){ var f=activeFile(); if(f && isJson(f.name) && !isFileReadonly(f) && !f._pending && !f._error && raw.kind==='json'){ f.content=keep_line_ends(f.content, raw.text); save(); refreshPreviewLabel(); } return; }
+    if(raw && raw.__sbedit===1){ var f=fileById(raw.id); if(f && isJson(f.name) && !isFileReadonly(f) && !f._pending && !f._error && raw.kind==='json'){ f.content=keep_line_ends(f.content, raw.text); save(); refreshPreviewLabel(); } return; }
     if(raw && raw.__excali===1 && (typeof raw.json==='string' || typeof raw.vx==='number')){ handleExcaliMsg(raw); return; }
-    if(typeof raw==='string' && drawioState){ var d=null; try{ d=JSON.parse(raw); }catch(_){ d=null; } if(d && d.event) handleDrawioMsg(e, d); }
+    if(typeof raw==='string'){ var d=null; try{ d=JSON.parse(raw); }catch(_){ d=null; } if(d && d.event) handleDrawioMsg(e, d); }
   });
 
   /* ---------- file/folder ops ---------- */

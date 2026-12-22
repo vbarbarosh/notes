@@ -108,6 +108,13 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   are, and in the tree of a JSON file the numbers of more than 16 digits. A file
   that cannot be read is no longer added empty.
 
+- A drawing keeps its last stroke on the files page. What was drawn or typed right
+  before another file was opened was lost in Excalidraw, in a `.drawio.svg` or
+  `.drawio.png` and in a JSON file, or went into the other file. A drawing that is
+  only looked at is not saved any more. A damaged one is left as it is: Excalidraw
+  emptied it, and draw.io saved the last drawing over it. An undo in a JSON file
+  no longer brings the text of the file opened before.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
