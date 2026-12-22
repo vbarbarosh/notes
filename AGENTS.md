@@ -24,7 +24,8 @@ A note-taking app backed by the file system: an Express server (`src/index.js`,
   beside the rulebook. One difference waits on the author: FORMATTING.md
   puts a static `ref` with the static attributes, last, while the rulebook's
   VUE-04 puts `ref` first; until it is decided, FORMATTING.md holds.
-- Audits go to `notes/audit-<date>.md`.
+- Audits go to `notes/audit-<date>.md`, which git ignores: they list the weak
+  places of the app, and the repository is public.
 
 <!-- rules: begin · https://github.com/vbarbarosh/rules · 23ee7f914c2d2eedd3008d4725155f0bfdd4cb4f · 2026-10-19 -->
 ## Rules
