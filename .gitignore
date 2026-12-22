@@ -4,7 +4,6 @@
 /data-authwall/
 /data-notes/
 /node_modules
-/notes
 /.env
 /secrets/
 /docker-compose.override.yaml
