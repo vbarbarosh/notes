@@ -22,6 +22,7 @@ const harden_download_headers = require('../helpers/harden_download_headers');
 const make = require('@vbarbarosh/type-helpers');
 const multer = require('multer');
 const note_file_item = require('../helpers/note_file_item');
+const resolve_note_root_name = require('../helpers/resolve_note_root_name');
 
 const upload = multer({
     storage: multer.diskStorage({
@@ -105,7 +106,7 @@ async function read_notes_list(req)
 // GET /api/v1/notes/:note_uid
 async function notes_fetch(req, res)
 {
-    const note_root_name = await resolve_note_root_name(req, req.params.note_uid);
+    const note_root_name = await resolve_note_root_name(req.user_dir, req.params.note_uid);
     const note = await cache_api_notes(req, note_root_name, () => read_note(req, note_root_name));
     res.send(note);
 }
@@ -113,7 +114,7 @@ async function notes_fetch(req, res)
 // GET /api/v1/notes/:note_uid/files?q=xxx&mime=xxx&limit=xxx&offset=xxx
 async function notes_files_list(req, res)
 {
-    const note_root_name = await resolve_note_root_name(req, req.params.note_uid);
+    const note_root_name = await resolve_note_root_name(req.user_dir, req.params.note_uid);
     const note = await cache_api_notes(req, note_root_name, () => read_note(req, note_root_name));
     res.send(list_response(filter_note_files(note.files, req.query), req.query));
 }
@@ -178,7 +179,7 @@ async function notes_upload_file(req, res)
         return;
     }
 
-    const note_uid = await resolve_note_root_name(req, req.params.note_uid);
+    const note_uid = await resolve_note_root_name(req.user_dir, req.params.note_uid);
     const meta_root = `${req.user_dir}/notes.meta`;
     const d = `${req.user_dir}/notes/${note_uid}`;
     const files_root = fs_path_resolve(d, 'files');
@@ -281,7 +282,7 @@ async function notes_file_move(req, res)
 // PATCH /api/v1/notes/:note_uid body=xxx
 async function notes_update(req, res)
 {
-    const note_uid = req.params.note_uid;
+    const note_uid = await resolve_note_root_name(req.user_dir, req.params.note_uid);
     const body = `${req.body.body.toString().trim()}\n`;
 
     const d = `${req.user_dir}/notes/${note_uid}`;
@@ -299,7 +300,7 @@ async function notes_update(req, res)
 // DELETE /api/v1/notes/:note_uid
 async function notes_remove(req, res)
 {
-    const note_uid = req.params.note_uid;
+    const note_uid = await resolve_note_root_name(req.user_dir, req.params.note_uid);
 
     const meta_root = `${req.user_dir}/notes.meta`;
     await fs_mkdirp(`${req.user_dir}/trash-bin`);
@@ -332,7 +333,7 @@ async function notes_remove_file(req, res)
 
 async function resolve_note_file_target(req)
 {
-    const note_uid = await resolve_note_root_name(req, req.params.note_uid);
+    const note_uid = await resolve_note_root_name(req.user_dir, req.params.note_uid);
     const path = make_file_path(req.params.path?.join('/'));
     const files_root = fs_path_resolve(req.user_dir, 'notes', note_uid, 'files');
     return {
@@ -366,19 +367,6 @@ async function file_exists(path)
         }
         throw error;
     }
-}
-
-async function resolve_note_root_name(req, note_uid)
-{
-    const d = `${req.user_dir}/notes`;
-    const names = await fs_readdir(d);
-    // Match the exact note dir name, or the `<uid>-<name>` form of the same uid.
-    // A bare prefix must not resolve to a different, longer uid (finding S11).
-    const name = names.find(v => (v === note_uid) || v.startsWith(`${note_uid}-`));
-    if (name) {
-        return name;
-    }
-    throw new UserFriendlyError(`Not found ${note_uid}`);
 }
 
 async function read_note(req, note_root_name)

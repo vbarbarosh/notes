@@ -14,6 +14,7 @@ const fs_write_json = require('@vbarbarosh/node-helpers/src/fs_write_json');
 const make = require('@vbarbarosh/type-helpers');
 const node_pty = require('node-pty');
 const path = require('path');
+const resolve_note_root_name = require('../helpers/resolve_note_root_name');
 const {WebSocketServer, WebSocket} = require('ws');
 
 const TERMINAL_SCROLLBACK_MAX = 256*1024;
@@ -171,7 +172,7 @@ async function jobs_create(req, res)
         return;
     }
 
-    const note_root_name = await resolve_note_root_name(req, note_uid);
+    const note_root_name = await resolve_note_root_name(req.user_dir, note_uid);
     const note_root = fs_path_resolve(req.user_dir, 'notes', note_root_name);
 
     if (job_name === 'terminal') {
@@ -730,19 +731,6 @@ async function finish_job(job_root, status, error)
 function job_root_user_dir(job_root)
 {
     return path.dirname(path.dirname(path.dirname(job_root)));
-}
-
-async function resolve_note_root_name(req, note_uid)
-{
-    const d = `${req.user_dir}/notes`;
-    const names = await fs_readdir(d);
-    // Match the exact note dir name, or the `<uid>-<name>` form of the same uid.
-    // A bare prefix must not resolve to a different, longer uid (finding S11).
-    const name = names.find(v => (v === note_uid) || v.startsWith(`${note_uid}-`));
-    if (name) {
-        return name;
-    }
-    throw new Error(`Not found ${note_uid}`);
 }
 
 async function read_job_status(job_root)

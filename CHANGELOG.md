@@ -17,6 +17,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - A link made by a stranger can no longer read the notes of whoever opens it.
 
+- An edit or an upload by one user can no longer change the notes of another.
+  The terminal, open to whoever signs in, still can.
+
 ### Added
 
 - Voice and camera: the microphone and the camera beside 📎 record right into

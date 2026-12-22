@@ -11,6 +11,11 @@ const fs_write_unique_file = require('../helpers/fs_write_unique_file');
 const multer = require('multer');
 const note_file_item = require('../helpers/note_file_item');
 const path = require('path');
+const resolve_note_root_name = require('../helpers/resolve_note_root_name');
+
+// An id becomes a part of a path, so only one of the shape files_upload_start
+// gives is looked up.
+const UPLOAD_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const chunk_upload = multer({
     storage: multer.diskStorage({
@@ -65,7 +70,7 @@ async function files_upload_chunk(req, res)
     }
 
     const chunks_dir = path.join(req.user_dir, 'chunks', upload_id);
-    if (!await fs_exists(chunks_dir)) {
+    if (!UPLOAD_ID_PATTERN.test(upload_id) || !await fs_exists(chunks_dir)) {
         fs.unlinkSync(chunk.path);
         res.status(404).json({error: 'Upload not found'});
         return;
@@ -95,15 +100,15 @@ async function files_upload_chunk(req, res)
 async function files_upload_assemble(req, res)
 {
     const upload_id = req.params.upload_id;
-    const {note_uid, overwrite} = req.body;
+    const {overwrite} = req.body;
 
-    if (!note_uid) {
+    if (!req.body.note_uid) {
         res.status(400).json({error: 'note_uid is required'});
         return;
     }
 
     const chunks_dir = path.join(req.user_dir, 'chunks', upload_id);
-    if (!await fs_exists(chunks_dir)) {
+    if (!UPLOAD_ID_PATTERN.test(upload_id) || !await fs_exists(chunks_dir)) {
         res.status(404).json({error: 'Upload not found'});
         return;
     }
@@ -143,14 +148,16 @@ async function files_upload_assemble(req, res)
         });
     });
 
-    const note_dir = path.resolve(req.user_dir, 'notes', note_uid);
-    if (!await fs_exists(note_dir)) {
+    let note_uid;
+    try {
+        note_uid = await resolve_note_root_name(req.user_dir, req.body.note_uid);
+    }
+    catch (error) {
         fs.unlinkSync(temp_path);
-        res.status(404).json({error: 'Note Not Found'});
-        return;
+        throw error;
     }
 
-    const files_root = path.resolve(note_dir, 'files');
+    const files_root = path.resolve(req.user_dir, 'notes', note_uid, 'files');
     const fake_file = {originalname: meta.filename, path: temp_path};
     const should_overwrite = overwrite === '1' || overwrite === 1 || overwrite === true;
 
