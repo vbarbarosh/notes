@@ -77,7 +77,7 @@ css`
         /* Outside the panel, the note input's 30px top margin merged with the
            body's 8px; the panel keeps it inside, so it gives those 8px back. */
         margin-top: -8px;
-        transition: transform 0.22s ease;
+        transition: transform 0.22s ease, top 0.22s ease;
     }
 
     .sticky-head.hidden:not(:focus-within) {

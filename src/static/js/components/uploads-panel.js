@@ -1,5 +1,6 @@
 // Global upload queue + floating progress panel. Any page or component calls
-// do_upload_file(note_uid, file); the panel shows itself while uploads run.
+// do_upload_file(note_uid, file) and gets the file as the note lists it; the
+// panel shows itself while uploads run.
 
 const uploads_list = Vue.reactive([]);
 let uploads_uid_seq = 0;
@@ -14,20 +15,18 @@ async function do_upload_file(note_uid, file)
     uploads_list.push({uid, name, progress: 0});
     try {
         if (file.size > CHUNKED_UPLOAD_THRESHOLD) {
-            await do_upload_file_chunked(note_uid, file, uid);
+            return await do_upload_file_chunked(note_uid, file, uid);
         }
-        else {
-            await api_notes_upload_file({
-                note_uid,
-                file,
-                onProgress: function (event) {
-                    const item = uploads_list.find(v => v.uid === uid);
-                    if (item && event.total) {
-                        item.progress = Math.round(event.loaded/event.total*100);
-                    }
-                },
-            });
-        }
+        return await api_notes_upload_file({
+            note_uid,
+            file,
+            onProgress: function (event) {
+                const item = uploads_list.find(v => v.uid === uid);
+                if (item && event.total) {
+                    item.progress = Math.round(event.loaded/event.total*100);
+                }
+            },
+        });
     }
     finally {
         const i = uploads_list.findIndex(v => v.uid === uid);
@@ -43,6 +42,10 @@ async function do_upload_file_chunked(note_uid, file, uid)
     const filename = file.name || String(file.fullPath || '').split('/').filter(Boolean).pop() || 'file';
 
     const {upload_id} = await api_files_upload_start({filename, total_chunks, total_size: file.size});
+    // An answer of something else than the app: every chunk would go nowhere.
+    if (!upload_id) {
+        throw new Error('The upload did not start');
+    }
 
     for (let i = 0; i < total_chunks; i++) {
         const start = i*CHUNK_SIZE;

@@ -232,10 +232,11 @@ app.component('note-card', {
                                 <div v-if="(file.details && file.mime.startsWith('image/'))" class="note-file-media-meta">{{ image_file_summary(file) }}</div>
                                 <div v-if="(file.details && file.mime.startsWith('audio/'))" class="note-file-audio-meta">{{ audio_file_summary(file) }}</div>
                                 <div v-if="(file.details && file.mime.startsWith('video/'))" class="note-file-media-meta">{{ video_file_summary(file) }}</div>
+                                <div v-if="file.uploading" class="note-file-media-meta">Uploading…</div>
                             </div>
                         </div>
                         <div class="note-file-size">{{ format_bytes(file.size) }}</div>
-                        <div class="note-file-actions">
+                        <div v-if="!file.uploading" class="note-file-actions">
                             <button
                                 v-if="is_media_file(file)"
                                 type="button"

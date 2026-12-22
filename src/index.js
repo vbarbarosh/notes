@@ -144,7 +144,8 @@ function security_headers(req, res, next)
     res.set('X-Frame-Options', 'SAMEORIGIN');
     res.set('Referrer-Policy', 'no-referrer');
     res.set('Cross-Origin-Opener-Policy', 'same-origin');
-    res.set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    // The app's own pages record notes; a frame of another origin gets neither device.
+    res.set('Permissions-Policy', 'geolocation=(), microphone=(self), camera=(self)');
     next();
 }
 

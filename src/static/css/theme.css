@@ -59,6 +59,11 @@
     --color-hover-mark: #f4f8e8;
     --color-danger-ink: #b21b3a;
     --color-track: #e1e6f0;
+    --color-progress: #2486fd;
+    --color-record: #d91f3c;
+    --color-on-fill: #fff;
+    --color-stage: #10131a;
+    --color-stage-text: #c9d0ee;
     --color-link-ink: #245fd4;
     --color-link-underline: #9bb7f0;
     --color-link-hover: #173f96;
@@ -127,6 +132,11 @@
     --color-hover-mark: #1f2a1c;
     --color-danger-ink: #f08a8a;
     --color-track: #333a4a;
+    --color-progress: #4a9bff;
+    --color-record: #ff5168;
+    --color-on-fill: #fff;
+    --color-stage: #0b0d12;
+    --color-stage-text: #c9d0ee;
     --color-link-ink: #7aa7f5;
     --color-link-underline: #3d5a94;
     --color-link-hover: #a9c6ff;

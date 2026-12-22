@@ -40,12 +40,14 @@ const app = Vue.createApp({
 
         <div class="ma max-w600">
 
-            <sticky-head v-bind:hold="tag_picker_open">
+            <sticky-head v-bind:hold="(tag_picker_open || composer_held)">
                 <notes-new
                     v-on:refresh="refresh"
                     v-on:create-start="note_create_start"
                     v-on:create-done="note_create_done"
-                    v-on:create-fail="note_create_fail" />
+                    v-on:create-fail="note_create_fail"
+                    v-on:files-done="note_files_done"
+                    v-on:hold="hold_composer" />
 
                 <div class="filters-bar">
                     <div v-if="all_tags.length" ref="tag_picker_wrap" class="tag-picker-wrap">
@@ -258,6 +260,7 @@ const app = Vue.createApp({
             selected_tags: load_selected_tags(),
             excluded_tags: load_excluded_tags(),
             tag_picker_open: false,
+            composer_held: false,
             tag_query: '',
             tag_sort: 'count',
             note_query: '',
@@ -371,7 +374,7 @@ const app = Vue.createApp({
                 const note_cover = (note.files || []).find(file => file.thumbnail_url);
                 const note_hearts = this.notes_hearts[note.uid]?.tracks || {};
                 return (note.files || [])
-                    .filter(file => is_audio_file(file) || is_video_file(file))
+                    .filter(v => !v.uploading && (is_audio_file(v) || is_video_file(v)))
                     .map(file => {
                         const is_video = is_video_file(file);
                         const hearts = note_hearts[file.path]?.hearts || [];
@@ -625,9 +628,13 @@ const app = Vue.createApp({
                 ...this.notes.filter(note => note.uid !== uid),
             ];
         },
-        note_create_done: function ({uid, note_uid, body, files = []}) {
-            const note = this.optimistic_note({uid: note_uid, body, files});
+        note_create_done: function ({uid, note_uid, body, files = [], pending_create = false}) {
+            const note = this.optimistic_note({uid: note_uid, body, files, pending_create});
             this.notes = this.notes.map(v => v.uid === uid ? note : v);
+        },
+        // The files that were still uploading when their note was sent.
+        note_files_done: function ({note_uid, files}) {
+            this.notes = this.notes.map(v => v.uid === note_uid ? {...v, files, pending_create: false} : v);
         },
         note_create_fail: function ({uid}) {
             this.notes = this.notes.filter(note => note.uid !== uid);
@@ -635,6 +642,9 @@ const app = Vue.createApp({
         select_notes_overview: async function (note_uid) {
             await this.$refs.list?.scroll_to(note_uid);
             this.active_note = this.notes.find(v => v.uid === note_uid);
+        },
+        hold_composer: function (value) {
+            this.composer_held = value;
         },
         toggle_tag_picker: async function () {
             this.tag_picker_open = !this.tag_picker_open;
@@ -962,6 +972,9 @@ app.mixin({
 });
 </script>
 
+<script src="js/recording.js"></script>
+<script src="js/components/recording-player.js"></script>
+<script src="js/components/note-recorder.js"></script>
 <script src="js/components/notes-new.js"></script>
 <script src="js/components/sticky-head.js"></script>
 <script src="js/components/note-jump.js"></script>
