@@ -72,8 +72,14 @@ async function file_meta_cache({notes_root, notes_meta_root, relative})
         break;
     }
 
-    await fs_mkdirp(fs_path_dirname(meta_file));
-    await fs_write_json(meta_file, out);
+    try {
+        await fs_mkdirp(fs_path_dirname(meta_file));
+        await fs_write_json(meta_file, out);
+    }
+    catch (error) {
+        // The answer is right without its copy: a full disk must not hide the file.
+        console.error(`[file_meta_cache] ${error.message}`);
+    }
 
     return out;
 }

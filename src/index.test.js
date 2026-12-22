@@ -11,6 +11,7 @@ describe('server', function () {
     this.timeout(60000);
     let root;
     let proc;
+    let closed;
     let base_url;
 
     before(async function () {
@@ -25,6 +26,7 @@ describe('server', function () {
             env: {...process.env, PORT: '0', LISTEN: '127.0.0.1'},
             stdio: ['ignore', 'pipe', 'ignore'],
         });
+        closed = new Promise(v => proc.once('close', v));
         base_url = await new Promise(function (resolve, reject) {
             let stdout = '';
             proc.once('exit', v => reject(new Error(`The server ended with code ${v}: ${stdout}`)));
@@ -39,7 +41,6 @@ describe('server', function () {
     });
 
     after(async function () {
-        const closed = new Promise(v => proc.once('close', v));
         proc.kill('SIGKILL');
         await closed;
         await fs.rm(root, {recursive: true, force: true});
@@ -59,6 +60,15 @@ describe('server', function () {
             const response = await fetch(`${base_url}${url}`);
             assert.equal(response.status, 404, url);
             assert.match(response.headers.get('content-type'), /^text\/plain;/, url);
+        }
+    });
+
+    it('goes on when its log can not be written', async function () {
+        const logs_dir = path.join(root, 'data', 'logs');
+        await fs.rename(logs_dir, `${logs_dir}-moved`);
+
+        for (let i = 0; i < 3; ++i) {
+            assert.equal((await fetch(`${base_url}/api/v1/notes`)).status, 200);
         }
     });
 });

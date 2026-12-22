@@ -6,12 +6,14 @@ const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_lstat = require('@vbarbarosh/node-helpers/src/fs_lstat');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
 const fs_path_safe_relative = require('../helpers/fs_path_safe_relative');
+const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
 const fs_write_over_file = require('../helpers/fs_write_over_file');
 const fs_write_unique_file = require('../helpers/fs_write_unique_file');
 const multer = require('multer');
 const note_file_item = require('../helpers/note_file_item');
 const path = require('path');
 const resolve_note_root_name = require('../helpers/resolve_note_root_name');
+const {pipeline} = require('stream/promises');
 
 // An id becomes a part of a path, so only one of the shape files_upload_start
 // gives is looked up.
@@ -128,32 +130,16 @@ async function files_upload_assemble(req, res)
 
     const temp_path = path.join(req.user_dir, 'temp-uploads', `${upload_id}_assembled`);
     await fs_mkdirp(path.dirname(temp_path));
-    const out_stream = fs.createWriteStream(temp_path);
-    for (let i = 0; i < meta.total_chunks; i++) {
-        await new Promise(function (resolve, reject) {
-            const src = fs.createReadStream(path.join(chunks_dir, `chunk_${i}`));
-            src.pipe(out_stream, {end: false});
-            src.on('end', resolve);
-            src.on('error', reject);
-        });
-    }
-    await new Promise(function (resolve, reject) {
-        out_stream.end(function (error) {
-            if (error) {
-                reject(error);
-            }
-            else {
-                resolve();
-            }
-        });
-    });
-
     let note_uid;
     try {
+        for (let i = 0; i < meta.total_chunks; i++) {
+            const chunk_file = path.join(chunks_dir, `chunk_${i}`);
+            await pipeline(fs.createReadStream(chunk_file), fs.createWriteStream(temp_path, {flags: i ? 'a' : 'w'}));
+        }
         note_uid = await resolve_note_root_name(req.user_dir, req.body.note_uid);
     }
     catch (error) {
-        fs.unlinkSync(temp_path);
+        await fs_rmf(temp_path);
         throw error;
     }
 

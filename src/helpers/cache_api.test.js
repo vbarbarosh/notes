@@ -45,4 +45,11 @@ describe('cache_api', function () {
         assert.deepEqual(result, {items: []});
         assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), result);
     });
+
+    it('answers even when the copy can not be kept', async function () {
+        await fs.symlink('/nowhere/cache', path.join(root, 'cache'));
+        const result = await cache_api(path.join(root, 'cache', 'notes.json'), async () => ({items: []}));
+
+        assert.deepEqual(result, {items: []});
+    });
 });

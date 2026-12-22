@@ -19,6 +19,7 @@ const fs_rename = require('@vbarbarosh/node-helpers/src/fs_rename');
 const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
 const fs_rmrf = require('@vbarbarosh/node-helpers/src/fs_rmrf');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
+const fs_write_atomic = require('../helpers/fs_write_atomic');
 const fs_write_over_file = require('../helpers/fs_write_over_file');
 const fs_write_unique_file = require('../helpers/fs_write_unique_file');
 const harden_download_headers = require('../helpers/harden_download_headers');
@@ -355,7 +356,7 @@ async function notes_update(req, res)
         return;
     }
 
-    await fs_write(`${d}/README.md`, body);
+    await fs_write_atomic(`${d}/README.md`, body);
     await cache_api_notes_invalidate(req, note_uid);
     res.status(204).send();
 }

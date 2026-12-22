@@ -15,11 +15,20 @@ async function cache_api(file, build)
     }
 
     const out = await build();
-
-    await fs_mkdirp(fs_path_dirname(file));
-    await fs_write_json(file, out);
-
+    await keep_copy(file, out);
     return out;
+}
+
+// The answer is right without its copy: a full disk must not stop the reading.
+async function keep_copy(file, value)
+{
+    try {
+        await fs_mkdirp(fs_path_dirname(file));
+        await fs_write_json(file, value);
+    }
+    catch (error) {
+        console.error(`[cache_api] ${error.message}`);
+    }
 }
 
 module.exports = cache_api;

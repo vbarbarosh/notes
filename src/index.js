@@ -40,7 +40,7 @@ async function main()
     app.use(express_log({
         file: log_file,
         // Redact credentials from the request-header dump before it is written.
-        append: v => fs.promises.appendFile(log_file(), `[${new Date().toJSON()}]${redact_log(v)}\n`),
+        append: write_log,
     }));
     const static_root = fs_path_resolve(__dirname, 'static');
     app.use(express_static_html(static_root));
@@ -104,6 +104,17 @@ async function main()
 
     function log_file() {
         return `${__dirname}/../data/logs/http-${new Date().toJSON().substring(0, 10)}.log`;
+    }
+
+    // A log which can not be written, on a full disk, must not stop the server:
+    // the notes can still be read.
+    async function write_log(message) {
+        try {
+            await fs.promises.appendFile(log_file(), `[${new Date().toJSON()}]${redact_log(message)}\n`);
+        }
+        catch (error) {
+            console.error(`[write_log] ${error.message}`);
+        }
     }
 }
 
@@ -361,7 +372,10 @@ async function error_handler(error, req, res, next)
         req.log(`[error_handler] ⚠️ ${JSON.stringify(error.stack).slice(1, -1)} url=${req.url} originalUrl=${req.originalUrl}`);
     }
 
-    if (error instanceof UserFriendlyError) {
+    if (error.code === 'ENOSPC' || error.code === 'EDQUOT') {
+        res.status(507).send({error: 'No room left on the disk of the server'});
+    }
+    else if (error instanceof UserFriendlyError) {
         res.status(400).send({error: error.message});
     }
     else {

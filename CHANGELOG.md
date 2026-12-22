@@ -31,6 +31,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - Of several files with one name uploaded at once, such as pasted pictures, all
   are kept; some replaced others.
 
+- With no room left on the disk your notes can still be read, and a note that
+  cannot be saved keeps its old text; the text was cut, and the server stopped.
+
 - Opening a terminal no longer fails now and then with "An error occurred".
 - Notes made in the same second are notes of their own; they became one, with
   the last text alone.

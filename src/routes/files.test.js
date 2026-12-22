@@ -46,6 +46,17 @@ describe('chunked upload routes', function () {
         assert.equal((await assemble(upload_id, NOTE_UID)).status, 200); // the chunks are still there
     });
 
+    it('answers when the file can not be written, and the chunks are kept', async function () {
+        const upload_id = await start('a.txt', 1);
+        await send_chunk(upload_id, 0, 'content');
+        const obstacle = path.join(app.user_dir, 'temp-uploads', `${upload_id}_assembled`);
+        await fs.mkdir(obstacle);
+
+        assert.equal((await assemble(upload_id, NOTE_UID)).status, 500);
+        await fs.rmdir(obstacle);
+        assert.equal((await assemble(upload_id, NOTE_UID)).status, 200);
+    });
+
     it('takes only the upload ids it gives', async function () {
         const meta = {filename: 'x', total_chunks: 0, user_uid: null};
         await fs.writeFile(path.join(note_dir, 'meta.json'), JSON.stringify(meta));
