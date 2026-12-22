@@ -60,14 +60,31 @@ app.component('markdown', {
             if (!purifier || typeof purifier.sanitize !== 'function') {
                 return escape_html(this.value || '');
             }
-            return purifier.sanitize(raw, {
+            const root = purifier.sanitize(raw, {
                 ADD_ATTR: ['target', 'loading', 'decoding'],
                 FORBID_TAGS: ['style', 'form'],
                 FORBID_ATTR: ['srcset'],
+                RETURN_DOM: true,
             });
+            markdown_fit_numbers(root);
+            return root.innerHTML;
         },
     },
 });
+
+// The numbers of a list stand to the left of its text, and what reaches past the
+// edge of the note is cut. The padding of the styles below holds two digits; a
+// list with longer numbers, such as one that begins with a year, gets more.
+function markdown_fit_numbers(root)
+{
+    for (const list of root.querySelectorAll('ol')) {
+        const last = list.start + list.children.length - 1;
+        const digits = Math.max(String(list.start).length, String(last).length);
+        if (digits > 2) {
+            list.style.paddingLeft = `calc(24px + ${digits - 2}ch)`;
+        }
+    }
+}
 
 function highlight_markdown_code(str, lang)
 {
@@ -258,7 +275,8 @@ css`
         display: block;
     }
 
-    .markdown thead {
+    /* On the cells: reset.css gives them a light grey of its own. */
+    .markdown th {
         background: var(--color-surface-tint);
     }
 

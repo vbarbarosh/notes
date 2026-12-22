@@ -56,6 +56,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   the PDF is open in two tabs, when you mark two places quickly or close the page
   right after, and in a note whose folder has a name. A file of them that is
   damaged is put aside, not written over.
+- In a note, a list with numbers of three digits or more shows them whole: 1999
+  was 99, and 100 was 00.
+- In the dark theme the head of a table in a note can be read.
 
 ### Dependencies
 
