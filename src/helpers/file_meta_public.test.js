@@ -59,6 +59,27 @@ describe('file_meta_public', function () {
         });
     });
 
+    it('returns a container with sound alone as audio', function () {
+        assert.deepEqual(file_meta_public({
+            mime: 'video/webm',
+            type: 'video',
+            video: {
+                format: {bit_rate: '64000', duration: '3.5'},
+                streams: [{codec_type: 'audio', sample_rate: '48000', channels: 1, channel_layout: 'mono', codec_name: 'opus'}],
+            },
+        }), {
+            mime: 'audio/webm',
+            details: {
+                duration_seconds: 3.5,
+                bit_rate: 64000,
+                sample_rate: 48000,
+                channels: 1,
+                channel_layout: 'mono',
+                codec_name: 'opus',
+            },
+        });
+    });
+
     it('returns null details for files without specialized metadata', function () {
         assert.deepEqual(file_meta_public({mime: 'application/zip'}), {
             mime: 'application/zip',

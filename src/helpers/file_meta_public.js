@@ -1,12 +1,15 @@
+const mime_from_streams = require('./mime_from_streams');
+
 function file_meta_public(meta)
 {
+    const mime = mime_from_streams(meta?.mime || 'application/octet-stream', meta?.video?.streams || []);
     return {
-        mime: meta?.mime || 'application/octet-stream',
-        details: file_details(meta),
+        mime,
+        details: file_details(meta, mime),
     };
 }
 
-function file_details(meta)
+function file_details(meta, mime)
 {
     switch (meta?.type) {
     case 'image':
@@ -14,7 +17,7 @@ function file_details(meta)
     case 'audio':
         return audio_details(meta.audio);
     case 'video':
-        return video_details(meta.video);
+        return mime.startsWith('audio/') ? audio_details(meta.video) : video_details(meta.video);
     default:
         return null;
     }

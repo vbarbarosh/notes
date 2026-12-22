@@ -480,8 +480,10 @@ function is_audio_file(file)
 
 function is_video_file(file)
 {
-    return String(file.mime || '').startsWith('video/')
-        || /\.(m4v|mkv|mov|mp4|ogv|webm)$/i.test(String(file.path || ''));
+    const mime = String(file.mime || '');
+    // The server tells by the streams inside: a voice in a .webm is no video.
+    return mime.startsWith('video/')
+        || (!mime.startsWith('audio/') && /\.(m4v|mkv|mov|mp4|ogv|webm)$/i.test(String(file.path || '')));
 }
 
 function image_file_summary(file)
