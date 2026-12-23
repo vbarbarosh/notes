@@ -3680,7 +3680,6 @@
     }
   }
 
-  // The API takes the uid of a note also when its folder has a name after it, /r/ does not.
   function noteFileUrl(noteUid, path)
   {
     return `/api/v1/notes/${encodeURIComponent(noteUid)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;

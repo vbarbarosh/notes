@@ -1,4 +1,5 @@
 const assert = require('assert');
+const cache_api_notes_invalidate = require('../helpers/cache_api_notes_invalidate');
 const fs = require('fs/promises');
 const path = require('path');
 const test_server = require('../helpers/test_server');
@@ -106,6 +107,41 @@ describe('notes on the disk', function () {
         assert.equal((await app.send_json('DELETE', '/api/v1/notes/20260717_090000')).status, 200);
         assert.deepEqual(await fs.readdir(notes_root), [NOTE_UID]);
     });
+
+    it('changes and deletes a copy of a note and never the note, and the other way round', async function () {
+        const names = [NOTE_UID, `${NOTE_UID}-50% #1?`, `${NOTE_UID}-old`];
+        for (const [i, changed] of names.entries()) {
+            for (const v of names) {
+                await write_note(notes_root, v, `text of ${v}\n`);
+            }
+            await cache_api_notes_invalidate({user_dir: app.user_dir}, NOTE_UID);
+            assert.deepEqual(await read_list(), names.toReversed().map(v => [v, `text of ${v}\n`]));
+
+            const url = `/api/v1/notes/${encodeURIComponent(changed)}`;
+            const {uid, body, prefix} = await app.send_json('GET', url).then(v => v.json());
+            assert.deepEqual([uid, body, prefix], [changed, `text of ${changed}\n`, `/r/${encodeURIComponent(changed)}/`]);
+            assert.equal((await app.send_json('PATCH', url, {body: 'changed'})).status, 204);
+            assert.deepEqual(await Promise.all(names.map(v => read_text(notes_root, v))), names.map(v => v === changed ? 'changed\n' : `text of ${v}\n`));
+            assert.equal((await app.send_json('DELETE', url)).status, 200);
+            assert.deepEqual((await fs.readdir(notes_root)).sort(), names.toSpliced(i, 1).sort());
+        }
+    });
+
+    it('gives a note its uid again when the other one with it is gone', async function () {
+        const names = ['20260717_090000-garden', '20260717_090000-house'];
+        for (const v of names) {
+            await write_note(notes_root, v, `${v}\n`);
+        }
+        assert.deepEqual((await read_list()).map(v => v[0]), [NOTE_UID, ...names.toReversed()]);
+        assert.equal((await app.send_json('PATCH', '/api/v1/notes/20260717_090000', {body: 'whose?'})).ok, false);
+        assert.equal((await app.send_json('DELETE', `/api/v1/notes/${names[0]}`)).status, 200);
+        assert.deepEqual(await read_list(), [[NOTE_UID, 'Test note\n'], ['20260717_090000', `${names[1]}\n`]]);
+    });
+
+    async function read_list() {
+        const {items} = await app.send_json('GET', '/api/v1/notes').then(v => v.json());
+        return items.map(v => [v.uid, v.body]);
+    }
 
     async function write_note(root, name, text) {
         await fs.mkdir(path.join(root, name), {recursive: true});

@@ -451,7 +451,7 @@ function is_note_loading()
 
 function fetch_note(note_uid)
 {
-  return request_in_turn(note_uid, 'README.md', v => api_request('GET', `/api/v1/notes/${note_uid}`, {signal: v}));
+  return request_in_turn(note_uid, 'README.md', v => api_request('GET', `/api/v1/notes/${encodeURIComponent(note_uid)}`, {signal: v}));
 }
 
 // Reads the note again after a change of it. With a `view` that is still the same the file `path`
@@ -513,7 +513,7 @@ function render_note()
 {
   const files = state.note?.files || [];
   const total_size = files.reduce(function (sum, file) { return sum + Number(file.size || 0); }, 0);
-  elements.storage_note.textContent = `${state.note.prefix} · README.md + files/`;
+  elements.storage_note.textContent = `${decodeURIComponent(state.note.prefix)} · README.md + files/`;
   elements.tree_count.textContent = `${files.length + 1} files · ${format_bytes(total_size)}`;
   render_tree();
 }
@@ -796,7 +796,7 @@ async function save_selected()
     await request_in_turn(note_uid, turn_path, async function (signal) {
       const text = keep_line_ends(selected.text, content);
       if (selected.kind === 'readme') {
-        await api_request('PATCH', `/api/v1/notes/${note_uid}`, {json: {body: text}, signal});
+        await api_request('PATCH', `/api/v1/notes/${encodeURIComponent(note_uid)}`, {json: {body: text}, signal});
       }
       else {
         const {path, mime} = selected.file;
@@ -875,7 +875,7 @@ async function upload_file(note_uid, path, file, on_progress)
   on_progress(0);
   const form = new FormData();
   form.append('file', file, path);
-  const uploaded = await api_request('POST', `/api/v1/notes/${note_uid}/files`, {form});
+  const uploaded = await api_request('POST', `/api/v1/notes/${encodeURIComponent(note_uid)}/files`, {form});
   on_progress(1);
   return uploaded;
 }
@@ -1101,7 +1101,7 @@ async function api_request(method, url, options = {})
 
 function file_api_url(note_uid, path)
 {
-  return `/api/v1/notes/${note_uid}/files/${encode_path(path)}`;
+  return `/api/v1/notes/${encodeURIComponent(note_uid)}/files/${encode_path(path)}`;
 }
 
 function encode_path(path)

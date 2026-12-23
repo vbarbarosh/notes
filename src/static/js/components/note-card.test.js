@@ -107,6 +107,16 @@ describe('note-card', function () {
         card.note = {...card.note, prefix: `/r/${UID}/`};
         assert.deepEqual(card.note_actions.map(v => v.key), [...keys, 'pdf', 'fs', 'api']);
     });
+    it('leads to the note also when its uid is the name of a folder', function () {
+        card.note = {uid: `${UID}-50% #1?`, prefix: '/r/x/', body: '', files: [{path: 'a.pdf'}], youtube_items: []};
+        const uid = `${UID}-50%25%20%231%3F`;
+        assert.deepEqual(card.note_actions.map(v => v.href), [`/pdf.html?note=${uid}`, `/fs.html?note=${uid}`, `/api/v1/notes/${uid}`]);
+    });
+    it('shows a uid without the name in it, which stands beside', function () {
+        assert.equal(card.format_note_uid_date(`${UID}-50% #1?`), card.format_note_uid_date(UID));
+        assert.match(card.format_note_uid_date(UID), /^2026-1[12]-\d\d \d\d:\d\d$/);
+        assert.deepEqual(['my-plans', 'ideas', '99999999_999999-x', ''].map(v => card.format_note_uid_date(v)), ['my', 'ideas', card.format_note_uid_date('99999999_999999'), '']);
+    });
     it('hands on what goes wrong in a button chosen from the menu by the keyboard', async function () {
         refusal = new Error('unforeseen');
         card.matched_actions = [{key: 'x', run: answer}];

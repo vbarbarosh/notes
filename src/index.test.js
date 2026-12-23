@@ -3,6 +3,7 @@ const child_process = require('child_process');
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
+const sharp = require('sharp');
 
 const NOTE_UID = '20260718_120000';
 
@@ -79,6 +80,39 @@ describe('server', function () {
         }
     });
 
+    it('finds a note and its files by its uid when its folder has a name', async function () {
+        const notes_root = path.join(root, 'data', 'notes');
+        const picture = await sharp({create: {width: 80, height: 60, channels: 3, background: 'red'}}).png().toBuffer();
+        for (const [uid, name] of [['20260719_120000', 'garden plan'], ['20260720_120000', '50% off #1 what?']]) {
+            const files_root = path.join(notes_root, `${uid}-${name}`, 'files');
+            await fs.mkdir(files_root, {recursive: true});
+            await fs.writeFile(path.join(files_root, '..', 'README.md'), `text of ${name}`);
+            await fs.writeFile(path.join(files_root, 'a.png'), picture);
+            for (const v of [uid, encodeURIComponent(`${uid}-${name}`)]) {
+                assert.match(await read_ok(`/r/${v}`), /^<!DOCTYPE html>/);
+                assert.match(await read_ok(`/r/${v}/`), /^<!DOCTYPE html>/);
+                assert.equal(await read_ok(`/r/${v}/README.md`), `text of ${name}`);
+                assert.equal(JSON.parse(await read_ok(`/r/${v}/files/a.png.meta`)).image.width, 80);
+                assert.match(await read_ok(`/t/64/${v}/files/a.png`), /PNG/);
+            }
+        }
+        for (const v of ['20260719_12000', '20260719_120000-garden', '20260719']) {
+            for (const address of [`/r/${v}`, `/r/${v}/README.md`, `/r/${v}/files/a.png.meta`, `/t/64/${v}/files/a.png`]) {
+                assert.equal((await fetch(`${base_url}${address}`)).status, 404, address);
+            }
+        }
+    });
+
+    it('says in plain text that a uid leads to several notes', async function () {
+        for (const name of ['garden', 'house']) {
+            await fs.mkdir(path.join(root, 'data', 'notes', `20260721_120000-${name}`));
+        }
+        const response = await fetch(`${base_url}/r/20260721_120000`);
+        assert.equal(response.status, 400);
+        assert.match(response.headers.get('content-type'), /^text\/plain;/);
+        assert.equal(await response.text(), 'Several notes have the uid 20260721_120000: 20260721_120000-garden, 20260721_120000-house');
+    });
+
     it('goes on when its log can not be written', async function () {
         const logs_dir = path.join(root, 'data', 'logs');
         await fs.rename(logs_dir, `${logs_dir}-moved`);
@@ -87,4 +121,10 @@ describe('server', function () {
             assert.equal((await fetch(`${base_url}/api/v1/notes`)).status, 200);
         }
     });
+
+    async function read_ok(address) {
+        const response = await fetch(`${base_url}${address}`);
+        assert.equal(response.status, 200, address);
+        return response.text();
+    }
 });

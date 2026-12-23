@@ -32,7 +32,7 @@ async function api_notes_list(filters)
 
 async function api_notes_fetch(note_uid)
 {
-    return http_get_json(`/api/v1/notes/${note_uid}`);
+    return http_get_json(api_note_url(note_uid));
 }
 
 async function api_notes_create({body})
@@ -72,7 +72,7 @@ function api_notes_change(change)
 // another one to the same address, and drops it with the page.
 async function note_change_send({note_uid, method, data})
 {
-    const url = `/api/v1/notes/${note_uid}`;
+    const url = api_note_url(note_uid);
     const bytes = data ? new Blob([JSON.stringify(data)]).size : 0;
     const timeout = NOTE_CHANGE_TIMEOUT_MS + bytes/NOTE_CHANGE_SLOWEST_BYTES_PER_MS;
     const keepalive = (note_keepalive_bytes + bytes <= NOTE_KEEPALIVE_MAX_BYTES);
@@ -98,14 +98,14 @@ async function api_notes_upload_file({note_uid, file, onProgress})
     const items = [];
 
     items.push({name: 'file', body: file, options: file.fullPath});
-    return http_post_multipart(`/api/v1/notes/${await server_note_uid(note_uid)}/files`, items, {
+    return http_post_multipart(`${api_note_url(await server_note_uid(note_uid))}/files`, items, {
         onUploadProgress: onProgress,
     });
 }
 
 async function api_notes_files_list({note_uid, q, mime, limit, offset})
 {
-    return http_get_json(urlmod(`/api/v1/notes/${encodeURIComponent(note_uid)}/files`, {q, mime, limit, offset}));
+    return http_get_json(urlmod(`${api_note_url(note_uid)}/files`, {q, mime, limit, offset}));
 }
 
 async function api_notes_put_file({note_uid, path, file, onProgress, timeout})
@@ -164,10 +164,16 @@ async function server_note_uid(note_uid)
     return new_note_uids.get(note_uid) ?? note_uid;
 }
 
+// The uid of a note may be the whole name of its folder, with any characters in it.
+function api_note_url(note_uid)
+{
+    return `/api/v1/notes/${encodeURIComponent(note_uid)}`;
+}
+
 function api_note_file_url(note_uid, path)
 {
     const encoded_path = String(path).split('/').map(encodeURIComponent).join('/');
-    return `/api/v1/notes/${encodeURIComponent(note_uid)}/files/${encoded_path}`;
+    return `${api_note_url(note_uid)}/files/${encoded_path}`;
 }
 
 async function api_jobs_list(filters, options)

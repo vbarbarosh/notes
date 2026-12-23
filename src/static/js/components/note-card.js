@@ -39,7 +39,7 @@ app.component('note-card', {
              v-bind:class="{dropping: dropping, active: (activeUid === note.uid)}"
              class="note-card"
              tabindex="-1">
-            <h2 class="rel flex-row-c gap5">
+            <h2 class="rel flex-row-cl gap5">
                 <note-calendar v-bind:value="note.uid" v-bind:data-u="note.uid" class="abs w64 h64" style="top:-32px;left:-96px;" />
                 <a
                     v-bind:href="note.prefix"
@@ -341,10 +341,10 @@ app.component('note-card', {
                 return out; // no page has it before the server
             }
             if (this.note_has_pdf) {
-                out.push({key: 'pdf', label: 'PDF', title: 'Open PDF app', href: `/pdf.html?note=${note.uid}`, css: 'note-pdf-link'});
+                out.push({key: 'pdf', label: 'PDF', title: 'Open PDF app', href: `/pdf.html?note=${encodeURIComponent(note.uid)}`, css: 'note-pdf-link'});
             }
-            out.push({key: 'fs', label: 'FS', title: 'Open Coding Sandbox', href: `/fs.html?note=${note.uid}`, css: 'note-app-link'});
-            out.push({key: 'api', label: 'API', title: 'Open raw note API response', href: `/api/v1/notes/${note.uid}`, css: 'note-app-link note-api-link'});
+            out.push({key: 'fs', label: 'FS', title: 'Open Coding Sandbox', href: `/fs.html?note=${encodeURIComponent(note.uid)}`, css: 'note-app-link'});
+            out.push({key: 'api', label: 'API', title: 'Open raw note API response', href: `/api/v1/notes/${encodeURIComponent(note.uid)}`, css: 'note-app-link note-api-link'});
             return out;
         },
         // Note-management tools pinned to the right edge of the header.
@@ -416,9 +416,10 @@ app.component('note-card', {
             ].filter(Boolean).join(' · ');
         },
         format_note_uid_date: function (uid) {
-            const match = String(uid || '').match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
+            const [label] = String(uid || '').split('-'); // the name after it is shown beside it
+            const match = label.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
             if (!match) {
-                return uid;
+                return label;
             }
             const date = new Date(Date.UTC(
                 Number(match[1]),
@@ -429,7 +430,7 @@ app.component('note-card', {
                 Number(match[6])
             ));
             if (Number.isNaN(date.getTime())) {
-                return uid;
+                return label;
             }
             function pad(value) {
                 return String(value).padStart(2, '0');

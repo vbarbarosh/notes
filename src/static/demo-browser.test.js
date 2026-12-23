@@ -148,6 +148,18 @@ describe('demo-browser.html', function () {
         }
         assert.equal(page.questions.length, 1);
     });
+    it('opens and changes a note whose uid is the name of a folder', async function () {
+        const uid = '20261201_100000-50% #1';
+        const page = await make_page({A: {'README.md': 'A'}, [uid]: {'README.md': 'one', 'x.txt': 'X'}}, `?note=${encodeURIComponent(uid)}`);
+        assert.deepEqual([page.at('note-select').value, page.text(), page.at('storage-note').textContent], [uid, 'one', `/r/${uid}/ · README.md + files/`]);
+        page.type('two');
+        await page.save();
+        await page.open('x.txt');
+        page.type('Y');
+        await page.save();
+        await page.upload('z.txt');
+        assert.deepEqual(page.disk, {A: {'README.md': 'A'}, [uid]: {'README.md': 'two', 'x.txt': 'Y', 'z.txt': 'z.txt'}});
+    });
     it('says that the note of a link is not there', async function () {
         const page = await make_page({A: {'README.md': 'A'}}, '?note=gone');
         assert.equal(page.text(), 'A');
@@ -435,7 +447,7 @@ async function make_page(disk, search = '?note=A')
     }
 
     async function fetch(url, {method = 'GET', body, signal} = {}) {
-        const [, note_uid, path] = decodeURIComponent(url.split('?')[0]).match(/\/notes(?:\/(\w+)(?:\/files\/?(.*))?)?$/);
+        const [, note_uid, path] = decodeURIComponent(url.split('?')[0]).match(/\/notes(?:\/([^/]+)(?:\/files\/?(.*))?)?$/);
         const name = [method, note_uid, path && path + new URL(url, page.location).search].filter(Boolean).join(' ');
         const i = holds.findIndex(v => v.name === name);
         const [held] = (i === -1) ? [] : holds.splice(i, 1);
@@ -492,11 +504,11 @@ async function make_page(disk, search = '?note=A')
 
     function note_item(uid) {
         const paths = Object.keys(disk[uid]).filter(v => v !== 'README.md');
-        return {uid, body: disk[uid]['README.md'] || '', prefix: `/r/${uid}/`, files: paths.map(v => file_item(uid, v))};
+        return {uid, body: disk[uid]['README.md'] || '', prefix: `/r/${encodeURIComponent(uid)}/`, files: paths.map(v => file_item(uid, v))};
     }
 
     function file_item(note_uid, path) {
-        return {path, url: `/api/v1/notes/${note_uid}/files/${encodeURIComponent(path)}`, mime: 'text/plain', size: disk[note_uid][path].length};
+        return {path, url: `/api/v1/notes/${encodeURIComponent(note_uid)}/files/${encodeURIComponent(path)}`, mime: 'text/plain', size: disk[note_uid][path].length};
     }
 }
 

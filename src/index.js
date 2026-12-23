@@ -21,6 +21,8 @@ const fs_path_safe_resolve = require('./helpers/fs_path_safe_resolve');
 const harden_download_headers = require('./helpers/harden_download_headers');
 const html_page_send = require('./helpers/html_page_send');
 const make = require('@vbarbarosh/type-helpers');
+const resolve_note_path = require('./helpers/resolve_note_path');
+const resolve_note_root_name = require('./helpers/resolve_note_root_name');
 const sharp = require('sharp');
 
 const THUMBNAIL_VERSION = 'v3';
@@ -203,18 +205,15 @@ async function page404(req, res)
 // GET /r/:note_uid → single-note page (files are served from /r/:note_uid/files/*)
 async function note_page(req, res)
 {
-    let dir;
     try {
-        dir = fs_path_safe_resolve(`${req.user_dir}/notes`, req.params.note_uid);
+        await resolve_note_root_name(req.user_dir, req.params.note_uid);
     }
-    catch {
-        res.status(400).send('Invalid path');
-        return;
-    }
-
-    if (!await fs_exists(dir)) {
-        express_send_text(res, 404, `Note not found: ${req.params.note_uid}`);
-        return;
+    catch (error) {
+        if (error instanceof UserFriendlyError) {
+            express_send_text(res, error.status || 400, error.message);
+            return;
+        }
+        throw error;
     }
 
     await html_page_send(res, fs_path_resolve(__dirname, 'static'), fs_path_resolve(__dirname, 'static/note.html'), req.user_uid);
@@ -233,7 +232,7 @@ function static_cache_headers(res)
 // GET /r/{*path}
 async function data_fetch(req, res)
 {
-    const rel = req.params.path?.join('/') ?? '';
+    const rel = await resolve_note_path(req.user_dir, req.params.path?.join('/') ?? '');
 
     const base = `${req.user_dir}/notes`;
 
@@ -287,7 +286,7 @@ async function data_meta(req, res)
         const meta = await file_meta_cache({
             notes_root: `${req.user_dir}/notes`,
             notes_meta_root: `${req.user_dir}/notes.meta`,
-            relative: rel,
+            relative: await resolve_note_path(req.user_dir, rel),
         });
         res.json(meta);
     }
@@ -309,7 +308,7 @@ async function thumbnail(req, res)
     const meta = await file_meta_cache({
         notes_root: `${req.user_dir}/notes`,
         notes_meta_root: `${req.user_dir}/notes.meta`,
-        relative: rel,
+        relative: await resolve_note_path(req.user_dir, rel),
     });
 
     if (meta.type !== 'image') {

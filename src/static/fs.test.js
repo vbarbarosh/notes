@@ -8,7 +8,7 @@ const {mock} = require('node:test');
 const html = fs.readFileSync(`${__dirname}/fs.html`, 'utf8');
 const script = [
     ['  var NOTE = null;', '  function blobToDataURL('],
-    ['  function noteFile(', '  function noteFetchContent('],
+    ['  function noteFile(', '  // The settings file is a file of the note'],
     ['  async function readFile(', '  function dataUrlBytes('],
     ['  function folderSegs(', '  function resolveRef('],
     ['  function folderById(', '  function folderChainReadonly('],
@@ -267,6 +267,37 @@ describe('fs.html, saving to a note', function () {
 });
 
 describe('fs.html, names', function () {
+    it('has any characters of the uid of its note in its addresses: it may be the name of a folder', function () {
+        const page = make_page({}, '20261222_101500-50%25%20%231%3F');
+        page.noteRequest({op: 'body', f: {content: 'text'}}, {});
+        page.noteSendLast({op: 'new', f: {id: 'new', name: 'b.txt', content: 'new'}, path: 'b.txt'}, {});
+        const url = '/api/v1/notes/20261222_101500-50%25%20%231%3F';
+        assert.deepEqual(page.urls, [url, `${url}/files`]);
+        assert.equal(page.noteFileUrl('a b/#.txt'), `${url}/files/a%20b/%23.txt`);
+        assert.equal(page.noteReadUrl('a b/#.txt'), '/r/20261222_101500-50%25%20%231%3F/files/a%20b/%23.txt');
+    });
+    it('shows the text of a note as empty only when the note says it is', async function () {
+        const error = 'Could not load this file from the note';
+        const items = [
+            [[200, 'text'], [], {content: 'text'}],
+            [[404], [200, '{"body": ""}'], {content: ''}],
+            [[404], [200, '{"body": "come meanwhile"}'], {content: 'come meanwhile'}],
+            [[404], [404], {content: '', _error: error}],
+            [[404], [null], {content: '', _error: error}],
+            [[500], [], {content: '', _error: error}],
+        ];
+        for (const [file_answer, note_answer, expected] of items) {
+            const page = make_page({});
+            const f = {name: 'README.md', content: '', _path: 'README.md', _pending: true, _system: true};
+            page.fetch_content(f);
+            await page.answer(...file_answer);
+            if (note_answer.length) {
+                await page.answer(...note_answer);
+            }
+            assert.deepEqual({...f}, {name: 'README.md', _path: 'README.md', _system: true, ...expected});
+            assert.deepEqual(page.sent(), ['GET README.md', ...(note_answer.length ? ['GET 20261222_101500'] : [])]);
+        }
+    });
     it('gives the next number to a name whose path is taken', function () {
         const page = make_page({'a.txt': '', 'a_2.txt': '', 'docs/plan.txt': '', 'docs/.env': '', 'v1.2/x.txt': '', 'x.tar.gz': ''});
         const {docs, 'v1.2': v12} = page.folder_ids();
@@ -480,7 +511,7 @@ describe('fs.html, drawings', function () {
 // `answer(status, text)` answers the oldest request, null loses its connection, 'no answer' lets its time run out.
 // `sent()` gives what was sent since it was asked last. `close()` tells whether the page asked before it was closed.
 // `hear(count)` hands the page what draw.io has said.
-function make_page(texts)
+function make_page(texts, note = '20261222_101500')
 {
     const listeners = {};
     const waiting = [];
@@ -517,7 +548,7 @@ function make_page(texts)
         isMdx: () => false,
         limits: [],
         loaded: [],
-        location: {search: '?note=20261222_101500'},
+        location: {search: `?note=${note}`},
         mimeForName: () => 'text/plain',
         refreshPreviewLabel: () => {},
         renamingFolderId: null,
@@ -534,12 +565,14 @@ function make_page(texts)
         textBytes: v => v.length,
         toasts: [],
         uid: () => `id${++ids}`,
+        urls: [],
         viewState: {},
         window: {addEventListener: add_listener},
     });
     vm.runInContext(shared, page);
     vm.runInContext(script, page);
     page.notePushSettings = function () {};
+    page.fetch_content = page.noteFetchContent;
     page.noteFetchContent = function (f) {
         page.loaded.push(f._path);
     };
@@ -586,7 +619,7 @@ function make_page(texts)
                 reject(new DOMException('signal timed out', 'TimeoutError'));
             }
             else if (status) {
-                resolve({ok: status < 300, status, json: async () => JSON.parse(text), arrayBuffer: () => bytes_of(text)});
+                resolve({ok: status < 300, status, json: async () => JSON.parse(text), blob: async () => new Sent([new TextEncoder().encode(text)]), arrayBuffer: () => bytes_of(text)});
             }
             else {
                 reject(new TypeError('Failed to fetch'));
@@ -610,6 +643,7 @@ function make_page(texts)
     }
 
     function fetch_later(url, {method = 'GET', body, keepalive}) {
+        page.urls.push(url);
         sent.push([method, url.split('/').pop(), body?.text ?? body, keepalive && 'keepalive'].filter(Boolean).join(' '));
         return new Promise((resolve, reject) => waiting.push({resolve, reject}));
     }

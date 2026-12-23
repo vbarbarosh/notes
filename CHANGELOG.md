@@ -208,6 +208,14 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - A click in the list at the side leads straight to its note. In a long list it
   ended beside the note, and the page jerked on its way.
 
+- A note whose folder has a name, such as `20260718_120000-garden`, opens by its
+  address and by links in other notes. On the files page it looked empty, and the
+  first word typed there replaced its text. `#`, `?` and `%` in a name work too.
+- A copy of a note's folder, made by hand, is a note of its own. Deleting the copy
+  deleted the note, and what you typed into one was saved in the other.
+- The long name of a folder stays in its card. Without spaces it ran across the
+  whole page.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

@@ -358,7 +358,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
      sync to the note's file API. App UI prefs live in the OPTIONAL
      apps/sandbox/settings.json (sparse: only non-default values). */
   var NOTE = null;
-  try{ NOTE = new URLSearchParams(location.search).get('note') || null; }catch(e){}
+  try{ NOTE = encodeURIComponent(new URLSearchParams(location.search).get('note') || '') || null; }catch(e){} /* the uid of the note, as it goes into an address */
   var NOTE_SETTINGS_PATH = 'apps/sandbox/settings.json';
   var NOTE_DEFAULTS = { activeId:null, title:'Sandbox', sidebarW:248, editorPct:0.5, consoleOpen:false, consoleH:180, consoleTable:false, sidebarHidden:false, jsonMode:'tree', templates:{}, viewState:{} };
   const NOTE_SAVE_MS = 800; // after the last change
@@ -711,10 +711,18 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     const is_binary = fileIsBinary(name, '');
     return {id, name, folderId, content: '', _path: path, _pending: true, ...(is_binary && {binary: true, mime: guessMime(name)})};
   }
+  // A note without its README.md has an empty text, and the API tells that. A 404 alone does not: what
+  // is typed into a text that was not read would replace it.
+  async function noteFetchBody() {
+    const response = await app_fetch(`/api/v1/notes/${NOTE}`, {cache: 'no-store'});
+    noteAssertOk(response);
+    const {body} = await response.json();
+    return {content: body};
+  }
   function noteFetchContent(f){
     var url = f._system ? ('/r/' + NOTE + '/' + encodePath(f._path)) : noteReadUrl(f._path);
     app_fetch(url, {cache:'no-store'}).then(function(r){
-      if(f._system && r.status===404) return {content: ''};
+      if(f._system && r.status===404) return noteFetchBody();
       if(!r.ok) throw new Error('HTTP ' + r.status);
       return r.blob().then(v => readFile(v, f.name));
     }).then(function(data){

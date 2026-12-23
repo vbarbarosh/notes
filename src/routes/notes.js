@@ -2,6 +2,7 @@ const Promise = require('bluebird');
 const UserFriendlyError = require('@vbarbarosh/node-helpers/src/errors/UserFriendlyError');
 const cache_api_notes = require('../helpers/cache_api_notes');
 const cache_api_notes_invalidate = require('../helpers/cache_api_notes_invalidate');
+const compute_note_uids = require('../helpers/compute_note_uids');
 const crypto = require('crypto');
 const file_meta_cache = require('../helpers/file_meta_cache');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
@@ -26,6 +27,7 @@ const harden_download_headers = require('../helpers/harden_download_headers');
 const make = require('@vbarbarosh/type-helpers');
 const multer = require('multer');
 const note_file_item = require('../helpers/note_file_item');
+const resolve_note = require('../helpers/resolve_note');
 const resolve_note_root_name = require('../helpers/resolve_note_root_name');
 
 const upload = multer({
@@ -102,17 +104,19 @@ async function read_notes_list(req)
         await fs_mkdirp(d);
     }
     const names = (await fs_readdir(d)).filter(v => !v.startsWith('.'));
-    const items = (await Promise.all(names.map(v => read_note_or_null(req, v)))).filter(Boolean);
+    const uid_by_root_name = compute_note_uids(names);
+    const items = (await Promise.all(names.map(v => read_note_or_null(req, uid_by_root_name.get(v), v)))).filter(Boolean);
 
     return {items: items.sort((b, a) => fcmp_strings_ascii(a.uid, b.uid))};
 }
 
 // One entry which can not be read, such as a stray file in notes/, must not hide
 // all the others.
-async function read_note_or_null(req, note_root_name)
+async function read_note_or_null(req, uid, note_root_name)
 {
     try {
-        return await cache_api_notes(req, note_root_name, () => read_note(req, note_root_name));
+        const note = await cache_api_notes(req, note_root_name, () => read_note(req, note_root_name));
+        return {uid, ...note};
     }
     catch (error) {
         return skip_entry(req, note_root_name, error);
@@ -133,9 +137,9 @@ function skip_entry(req, name, error)
 // GET /api/v1/notes/:note_uid
 async function notes_fetch(req, res)
 {
-    const note_root_name = await resolve_note_root_name(req.user_dir, req.params.note_uid);
-    const note = await cache_api_notes(req, note_root_name, () => read_note(req, note_root_name));
-    res.send(note);
+    const {uid, root_name} = await resolve_note(req.user_dir, req.params.note_uid);
+    const note = await cache_api_notes(req, root_name, () => read_note(req, root_name));
+    res.send({uid, ...note});
 }
 
 // GET /api/v1/notes/:note_uid/files?q=xxx&mime=xxx&limit=xxx&offset=xxx
@@ -468,6 +472,8 @@ async function file_exists(path)
     }
 }
 
+// All of a note but its uid: that depends on the names of the other folders (compute_note_uids), and
+// what is read here is kept until this note changes.
 async function read_note(req, note_root_name)
 {
     const d = `${req.user_dir}/notes`;
@@ -496,10 +502,9 @@ async function read_note(req, note_root_name)
     });
 
     return {
-        uid: note_root_name.slice(0, i),
         name: note_root_name.slice(i + 1),
         body: await read_note_text(d, note_root_name),
-        prefix: `/r/${note_root_name}/`,
+        prefix: `/r/${encodeURIComponent(note_root_name)}/`,
         files,
         created_at: lstat.birthtime,
         updated_at: lstat.ctime,

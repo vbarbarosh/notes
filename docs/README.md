@@ -17,6 +17,15 @@ PATCH /api/v1/notes/:note_uid {body}    Replace the note body
 DELETE /api/v1/notes/:note_uid          Move a note to trash
 ```
 
+A note is a folder, named by its uid, the second it was made in, or by the uid and
+a name: `20260718_120000-garden`. `:note_uid`, here and in the other routes, is the
+uid or the whole name of the folder, encoded.
+
+A copy of such a folder has the same uid. It stays with the one whose name the
+others begin with, as `20260718_120000-old` begins with `20260718_120000`; the `uid`
+of the others is their whole name. When there is no such one, all of them have
+their whole names, and the uid alone answers 400.
+
 ## Files
 
 ```

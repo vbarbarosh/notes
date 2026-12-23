@@ -280,6 +280,10 @@ body {
     font-weight: 600;
 }
 
+.note-name {
+    overflow-wrap: anywhere;
+}
+
 .note-actions {
     display: flex;
     align-items: center;

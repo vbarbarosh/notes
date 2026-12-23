@@ -41,6 +41,40 @@ describe('what is asked for a note that is still being made', function () {
     });
 });
 
+describe('the address of a note', function () {
+    it('holds any characters of its uid, which may be the name of a folder', async function () {
+        const requests = [];
+        const page = vm.createContext({
+            Blob,
+            axios: v => ask(`${v.method} ${v.url}`),
+            document: {addEventListener: () => {}},
+            http_data: v => v,
+            http_get_json: ask,
+            http_post_multipart: ask,
+            http_put_multipart: ask,
+            navigator: {},
+            urlmod: v => v,
+            window: {addEventListener: () => {}},
+        });
+        for (const name of ['apis', 'in-turn']) {
+            vm.runInContext(fs.readFileSync(`${__dirname}/${name}.js`, 'utf8'), page);
+        }
+        const note_uid = `${UID}-50% #1?/x`;
+        await page.api_notes_fetch(note_uid);
+        await page.api_notes_update({note_uid, body: 'x'});
+        await page.api_notes_remove({note_uid});
+        await page.api_notes_upload_file({note_uid, file: {}});
+        await page.api_notes_files_list({note_uid});
+        await page.api_notes_put_file({note_uid, path: 'a b/#.txt'});
+        const url = `/api/v1/notes/${UID}-50%25%20%231%3F%2Fx`;
+        assert.deepEqual(requests, [url, `PATCH ${url}`, `DELETE ${url}`, `${url}/files`, `${url}/files`, `${url}/files/a%20b/%23.txt`]);
+
+        function ask(v) {
+            requests.push(v);
+        }
+    });
+});
+
 describe('the changes of a note', function () {
     let answers;
     let handlers;
