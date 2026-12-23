@@ -169,6 +169,18 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - After a restart of the server the jobs on an open page go on. They stood still
   until the page was loaded again.
 
+- A download or a terminal that does not start says so, with **Try again**; the
+  click did nothing. So do the OK of a job, and jobs that do not load.
+
+- 📋 copies a note at an address without HTTPS as well, and says when the browser
+  did not copy. 📥 says why nothing was pasted.
+
+- ▶ of a sound or a film plays on the page of a note, where it did nothing. A file
+  that does not play is named with the reason, and so is a song that breaks off;
+  Firefox went on to the next one then.
+
+- A picture can be pasted into a note in WebKit, the engine of Safari, as well.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

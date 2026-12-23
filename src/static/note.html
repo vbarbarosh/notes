@@ -55,6 +55,7 @@ const app = Vue.createApp({
                 v-on:remove="remove_note"
                 v-on:remove-file="remove_note_file"
                 v-on:hover-file="hover_file"
+                v-on:play-file="play_file"
                 v-on:upload="upload_files" />
         </div>
 
@@ -73,6 +74,20 @@ const app = Vue.createApp({
                 referrerpolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowfullscreen></iframe>
+        </div>
+
+        <div v-if="playing_file" class="youtube-player">
+            <div class="youtube-player-head">
+                <div v-bind:title="playing_file.path" class="youtube-player-title">{{ playing_file.path }}</div>
+                <button type="button" v-on:click="playing_path = null" title="Close">×</button>
+            </div>
+            <component
+                v-bind:is="(is_video_file(playing_file) ? 'video' : 'audio')"
+                v-on:error="error_media"
+                v-bind:key="playing_file.path"
+                v-bind:src="playing_file.url"
+                ref="media"
+                controls />
         </div>
 
         <!-- After the players: an element stands clear only of what comes before it. -->
@@ -99,6 +114,7 @@ const app = Vue.createApp({
             mouseover_note_uid: null,
             mouseover_file_path: null,
             youtube_player: null,
+            playing_path: null, // of the file in the small player, which stands where YouTube's does
             jobs: [],
             jobs_asked_at: 0,
             jobs_loaded: false,
@@ -120,6 +136,10 @@ const app = Vue.createApp({
                 youtube_items,
             };
             return decorate_note_links([decorated, ...this.notes.filter(v => v.uid !== note.uid)])[0];
+        },
+        // None once it is deleted.
+        playing_file: function () {
+            return this.note?.files.find(v => v.path === this.playing_path);
         },
     },
     watch: {
@@ -159,11 +179,22 @@ const app = Vue.createApp({
         refresh_jobs: async function () {
             clearTimeout(this.jobs_refresh_timer);
             this.jobs_refresh_timer = null;
+            const key = 'refresh-jobs';
             const asked_at = ++this.moment;
-            const data = await api_jobs_list();
+            let data;
+            try {
+                data = await api_jobs_list();
+            }
+            catch (error) {
+                if (asked_at > this.jobs_asked_at) {
+                    failures_add({key, title: 'The jobs did not load', error, retry: this.refresh_jobs});
+                }
+                return;
+            }
             if (asked_at < this.jobs_asked_at) {
                 return;
             }
+            failures_remove(key);
             this.jobs_asked_at = asked_at;
             const items = data.items || [];
             const has_new_terminal_job = this.jobs_loaded && items.some(job => {
@@ -271,7 +302,30 @@ const app = Vue.createApp({
             this.mouseover_note_uid = note_uid;
             this.mouseover_file_path = file_path;
         },
+        play_file: async function (note, file) {
+            const {path, url} = file;
+            this.youtube_player = null;
+            this.playing_path = path;
+            await this.$nextTick();
+            const {media} = this.$refs;
+            if (media) { // none when it was deleted before it was tried again
+                await media_play(media, {title: path, url}, () => this.play_file(note, file));
+            }
+        },
+        error_media: async function (event) {
+            const media = event.target;
+            if (media !== this.$refs.media) {
+                return; // of one that is played no more
+            }
+            const file = this.playing_file;
+            await media_error(media, {title: file.path, url: file.url}, () => this.play_file(this.note, file));
+            // An empty player would stand there for one that did not begin.
+            if (Number.isNaN(media.duration) && (this.$refs.media === media)) {
+                this.playing_path = null;
+            }
+        },
         play_youtube: function (note, item) {
+            this.playing_path = null;
             this.youtube_player = {
                 ...item,
                 title: note.name || note.uid,
@@ -311,6 +365,7 @@ app.mixin({
         image_file_summary,
         audio_file_summary,
         video_file_summary,
+        is_video_file,
     },
 });
 </script>

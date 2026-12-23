@@ -636,11 +636,22 @@ const app = Vue.createApp({
         refresh_jobs: async function () {
             clearTimeout(this.jobs_refresh_timer);
             this.jobs_refresh_timer = null;
+            const key = 'refresh-jobs';
             const asked_at = ++this.moment;
-            const data = await api_jobs_list();
+            let data;
+            try {
+                data = await api_jobs_list();
+            }
+            catch (error) {
+                if (asked_at > this.jobs_asked_at) {
+                    failures_add({key, title: 'The jobs did not load', error, retry: this.refresh_jobs});
+                }
+                return;
+            }
             if (asked_at < this.jobs_asked_at) {
                 return;
             }
+            failures_remove(key);
             this.jobs_asked_at = asked_at;
             const items = data.items || [];
             const has_new_terminal_job = this.jobs_loaded && items.some(job => {

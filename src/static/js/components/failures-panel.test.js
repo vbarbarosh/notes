@@ -6,7 +6,7 @@ const vm = require('vm');
 let panel;
 const page = vm.createContext({
     Vue: {reactive: v => v},
-    app: {component: (name, options) => panel = options},
+    app: {config: {}, component: (name, options) => panel = options},
     console: {error: function () {}},
     css: function () {},
 });
@@ -57,6 +57,11 @@ describe('failures-panel', function () {
         await done;
         assert.equal(shown.length, 1);
         assert.equal(shown[0].reason, 'second');
+    });
+    it('shows what went wrong where nobody has thought of it, once', function () {
+        page.app.config.errorHandler(new TypeError('x is not a function'));
+        page.app.config.errorHandler(new TypeError('y is not a function'));
+        assert.deepEqual(shown.map(v => [v.title, v.reason]), [['That did not work', 'y is not a function']]);
     });
     it('gives the reason in the words of the server when it has some', function () {
         function reason(status, data) {

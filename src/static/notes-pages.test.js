@@ -221,6 +221,7 @@ describe('the list of notes', function () {
         assert.equal(page.shown()[A], 'saved on the next page');
     });
     it('knows the jobs by the newest answer', () => check_jobs(make_list({[A]: 'first'})));
+    it('tells that the jobs did not load, till they do', () => check_failed_jobs(make_list({[A]: 'first'})));
 });
 
 describe('the page of a note', function () {
@@ -281,6 +282,49 @@ describe('the page of a note', function () {
         assert.deepEqual(Array.from(shown.backlinks, v => v.uid), [B]);
     });
     it('knows the jobs by the newest answer', () => check_jobs(make_note_page('first')));
+    it('tells that the jobs did not load, till they do', () => check_failed_jobs(make_note_page('first')));
+    it('plays a sound or a film, in the place of YouTube, till that file is deleted', async function () {
+        const page = await make_note_page('first');
+        page.app.refresh();
+        await page.answer(`GET ${A}`, note(A, 'first', 'song.mp3', 'film.mp4'));
+        await page.answer('GET notes', list({[A]: 'first'}));
+        const played = [];
+        page.app.$nextTick = async function () {
+            page.app.$refs.media = {play: async () => played.push(page.app.playing_file.path)};
+        };
+        page.app.youtube_player = {id: 'x'};
+        const [song, film] = page.app.note.files;
+        await page.app.play_file(page.app.note, song);
+        await page.app.play_file(page.app.note, film);
+        assert.deepEqual(played, ['song.mp3', 'film.mp4']);
+        assert.equal(page.app.youtube_player, null);
+        page.app.remove_note_file(page.app.note, film);
+        await page.answer(`DELETE ${A}/files/film.mp4`);
+        await page.answer(`GET ${A}`, note(A, 'first', 'song.mp3'));
+        await page.answer('GET notes', list({[A]: 'first'}));
+        assert.equal(page.app.playing_file, undefined);
+        await page.app.play_file(page.app.note, song);
+        page.app.play_youtube(page.app.note, {id: 'x'});
+        assert.equal(page.app.playing_file, undefined);
+    });
+    it('hears no more of a song that is played no more', async function () {
+        const page = await make_note_page('first');
+        page.app.refresh();
+        await page.answer(`GET ${A}`, note(A, 'first', 'song.mp3', 'film.mp4'));
+        await page.answer('GET notes', list({[A]: 'first'}));
+        page.app.$nextTick = async function () {
+            page.app.$refs.media = page.app.playing_file ? {play: async () => {}} : null;
+        };
+        const [song, film] = page.app.note.files;
+        const broken = {error: {code: 2, message: ''}, duration: 180};
+        await page.app.play_file(page.app.note, song);
+        await page.app.play_file(page.app.note, film);
+        await page.app.error_media({target: broken});
+        assert.equal(page.app.playing_file, film);
+        await page.app.play_file(page.app.note, {path: 'gone.mp3', url: '/gone.mp3'}); // tried again, but deleted before
+        await page.app.error_media({target: broken});
+        assert.deepEqual(page.failures(), []);
+    });
 });
 
 describe('the corner of the notes pages', function () {
@@ -310,6 +354,22 @@ async function check_jobs(promise)
     await page.answer('GET jobs', {items: [{uid: 'j1', bucket: 'finished'}]}, 1);
     await page.answer('GET jobs', {items: [{uid: 'j1', bucket: 'active'}]});
     assert.deepEqual(Array.from(page.app.jobs, v => v.bucket), ['finished']);
+}
+
+async function check_failed_jobs(promise)
+{
+    const page = await promise;
+    page.app.refresh_jobs();
+    page.app.refresh_jobs();
+    await page.answer('GET jobs', {items: []}, 1);
+    await page.fail('GET jobs');
+    assert.deepEqual(page.failures(), []); // newer ones are shown
+    page.app.refresh_jobs();
+    await page.fail('GET jobs');
+    assert.deepEqual(page.failures(), ['The jobs did not load']);
+    page.app.refresh_jobs();
+    await page.answer('GET jobs', {items: []});
+    assert.deepEqual(page.failures(), []);
 }
 
 async function make_list(texts)

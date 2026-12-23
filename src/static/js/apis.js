@@ -1,6 +1,7 @@
 const NOTE_CHANGE_TIMEOUT_MS = 30000; // one without an answer would hold up all after it
 const NOTE_CHANGE_SLOWEST_BYTES_PER_MS = 10; // on a slow line a long text gets more time
 const NOTE_KEEPALIVE_MAX_BYTES = 60000; // browsers send 64 KB at most for a page that is gone, all requests together
+const JOB_CHANGE_TIMEOUT_MS = 30000; // then it is told that the server did not answer
 
 // uid of a note → its last change, while that waits for its turn.
 const waiting_note_changes = new Map();
@@ -39,7 +40,7 @@ async function api_notes_create({body})
 async function api_notes_remove({note_uid})
 {
     await api_notes_change({note_uid, method: 'DELETE'})
-        .catch(e => throw_unless_gone(e, v => v.uid === note_uid));
+        .catch(e => throw_unless_gone(e, api_notes_list, v => v.uid === note_uid));
 }
 
 async function api_notes_update({note_uid, body})
@@ -139,17 +140,17 @@ async function api_files_upload_assemble({upload_id, note_uid, overwrite})
 async function api_notes_remove_file({note_uid, filename})
 {
     await http_delete(api_note_file_url(note_uid, filename))
-        .catch(e => throw_unless_gone(e, v => (v.uid === note_uid) && v.files.some(vv => vv.path === filename)));
+        .catch(e => throw_unless_gone(e, api_notes_list, v => (v.uid === note_uid) && v.files.some(vv => vv.path === filename)));
 }
 
 // What is gone already is deleted, as was asked: another device was the first, or the answer to
 // an earlier try was lost. The list tells: a proxy that does not find the server says 404 too.
-async function throw_unless_gone(error, is_it)
+async function throw_unless_gone(error, load_list, is_it)
 {
     if (error.response?.status !== 404) {
         throw error;
     }
-    const is_there = await api_notes_list().then(v => v.items.some(is_it), () => true);
+    const is_there = await load_list().then(v => v.items.some(is_it), () => true);
     if (is_there) {
         throw error;
     }
@@ -168,10 +169,11 @@ async function api_jobs_list(filters)
 
 async function api_jobs_create({job_name, note_uid})
 {
-    return http_post_json(`/api/v1/jobs/${job_name}`, {note_uid});
+    return http_post_json(`/api/v1/jobs/${job_name}`, {note_uid}, {timeout: JOB_CHANGE_TIMEOUT_MS});
 }
 
 async function api_jobs_confirm({job_uid})
 {
-    return http_post_json(`/api/v1/jobs/${job_uid}/confirm`, {});
+    await http_post_json(`/api/v1/jobs/${job_uid}/confirm`, {}, {timeout: JOB_CHANGE_TIMEOUT_MS})
+        .catch(e => throw_unless_gone(e, api_jobs_list, v => v.uid === job_uid));
 }

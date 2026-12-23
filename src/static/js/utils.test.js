@@ -3,7 +3,7 @@ const fs = require('fs');
 const vm = require('vm');
 
 // utils.js is a classic script: its functions become properties of the context.
-const page = vm.createContext({AbortSignal, document: {}, fetch: null, localStorage: {}, window: {}});
+const page = vm.createContext({AbortSignal, MediaError: {MEDIA_ERR_NETWORK: 2}, document: {}, fetch: null, localStorage: {}, window: {}});
 vm.runInContext(fs.readFileSync(`${__dirname}/utils.js`, 'utf8'), page);
 
 describe('http_get_json', function () {
@@ -53,6 +53,173 @@ describe('http_data', function () {
         page.fetch = make_fetch({type: 'opaqueredirect'});
         await assert.rejects(page.http_data(Promise.reject(error)), error);
     });
+});
+
+describe('clipboard_write_text', function () {
+    let calls;
+    let is_copied; // what the browser says of the old way
+
+    beforeEach(function () {
+        calls = [];
+        is_copied = true;
+        page.navigator = {}; // as over plain HTTP
+        page.document = {
+            activeElement: {focus: () => calls.push('focus')},
+            body: {append: v => calls.push(`append ${v.value}`)},
+            createElement: () => ({style: {}, select: () => calls.push('select'), remove: () => calls.push('remove')}),
+            execCommand: function (name) {
+                calls.push(name);
+                return is_copied;
+            },
+        };
+    });
+
+    it('copies by the clipboard of the browser', async function () {
+        page.navigator.clipboard = {writeText: async v => calls.push(`write ${v}`)};
+        await page.clipboard_write_text('x');
+        assert.deepEqual(calls, ['write x']);
+    });
+    it('copies from a field of its own where the browser gives no clipboard, and leaves the focus where it was', async function () {
+        await page.clipboard_write_text('x');
+        assert.deepEqual(calls, ['append x', 'select', 'copy', 'remove', 'focus']);
+    });
+    it('fails when the browser did not copy', async function () {
+        is_copied = false;
+        await assert.rejects(page.clipboard_write_text('x'), /did not copy/);
+        assert.deepEqual(calls, ['append x', 'select', 'copy', 'remove', 'focus']);
+    });
+});
+
+describe('clipboard_read_pictures', function () {
+    beforeEach(() => page.File = File);
+
+    it('gives the pictures among what was copied', async function () {
+        page.navigator = make_clipboard(['text/html', 'image/png'], ['text/plain'], ['image/png']);
+        const files = await page.clipboard_read_pictures();
+        assert.deepEqual(Array.from(files, v => [v.name, v.size]), [['image.png', 9], ['image.png', 9]]);
+    });
+    it('says that there is none', async function () {
+        page.navigator = make_clipboard(['text/plain', 'text/html']);
+        await assert.rejects(page.clipboard_read_pictures(), /no picture in the clipboard/);
+        page.navigator = make_clipboard();
+        await assert.rejects(page.clipboard_read_pictures(), /no picture in the clipboard/);
+    });
+    it('says how to paste where the browser gives no clipboard', async function () {
+        page.navigator = {};
+        await assert.rejects(page.clipboard_read_pictures(), /HTTPS.* with the keyboard/);
+    });
+
+    // Each item by the types it has.
+    function make_clipboard(...items) {
+        const read = items.map(v => ({types: v, getType: async vv => new Blob([vv])}));
+        return {clipboard: {read: async () => read}};
+    }
+});
+
+describe('media_play', function () {
+    const track = {title: 'song.mp3', url: '/song.mp3'};
+    let failures;
+    let refusal; // the error, while the server does not give the file
+
+    beforeEach(function () {
+        failures = [{key: 'play'}, {key: 'save'}];
+        refusal = null;
+        page.axios = {
+            head: async function (url) {
+                assert.equal(url, track.url);
+                if (refusal) {
+                    throw refusal;
+                }
+                return {headers: {}};
+            },
+        };
+        page.failures_add = function (failure) {
+            failures.push(failure);
+        };
+        page.failures_remove = function (key) {
+            failures = failures.filter(v => v.key !== key);
+        };
+        page.fetch = make_fetch({type: 'basic'});
+    });
+    afterEach(() => delete page.axios);
+
+    it('plays, and takes away what was said before', async function () {
+        const media = make_media();
+        await page.media_play(media, track, retry);
+        assert.deepEqual(media.calls, ['play']);
+        assert.deepEqual(failures, [{key: 'save'}]);
+    });
+    it('tells why a file does not play', async function () {
+        const media = make_media({}, new DOMException('no supported source', 'NotSupportedError'));
+        const told = [];
+        for (const v of [null, {response: {status: 404}}, {isAxiosError: true}]) {
+            refusal = v;
+            await page.media_play(media, track, retry);
+            const {title, error, retry: again} = failures.pop();
+            assert.equal(title, 'Does not play: song.mp3');
+            told.push([error.message || error, again]);
+        }
+        assert.deepEqual(told, [
+            ['It is damaged, or of a kind this browser does not play', retry],
+            ['It is no longer on the server', undefined], // another try would not bring it back
+            [{isAxiosError: true}, retry],
+        ]);
+    });
+    it('says nothing of one that waits for a click, or ended because another was chosen', async function () {
+        for (const name of ['NotAllowedError', 'AbortError']) {
+            await page.media_play(make_media({}, new DOMException('x', name)), track, retry);
+        }
+        assert.deepEqual(failures, [{key: 'save'}]);
+    });
+    it('asks for a file again that broke off, and goes on where it was', async function () {
+        const media = make_media({error: {}, currentTime: 40, duration: 180});
+        await page.media_play(media, track, retry);
+        assert.deepEqual(media.calls, ['load', 'play']);
+        assert.equal(media.currentTime, 40);
+    });
+    it('begins again with one that broke off and stands at its end, or never began', async function () {
+        for (const [currentTime, duration] of [[180, 180], [0, NaN]]) {
+            const media = make_media({error: {}, currentTime, duration});
+            await page.media_play(media, track, retry);
+            assert.equal(media.currentTime, 0);
+        }
+    });
+    it('leaves to media_error one that broke off while it played', async function () {
+        const error = {code: 3, message: 'PIPELINE_ERROR_DECODE'};
+        await page.media_error(make_media({error, duration: NaN}), track, retry);
+        assert.equal(failures.length, 2);
+        for (const duration of [180, Infinity]) {
+            await page.media_error(make_media({error, duration}), track, retry);
+            assert.equal(failures.pop().error.message, 'The browser stopped it: PIPELINE_ERROR_DECODE');
+        }
+    });
+    it('tells of a broken connection, and of an error without a message, in words of its own', async function () {
+        const reasons = [];
+        for (const error of [{code: 2, message: 'PIPELINE_ERROR_READ'}, {code: 2, message: ''}, {code: 3, message: ''}]) {
+            await page.media_error(make_media({error, duration: 180}), track, retry);
+            reasons.push(failures.pop().error.message);
+        }
+        assert.deepEqual(reasons, ['The connection broke off', 'The connection broke off', 'The browser stopped it']);
+    });
+
+    function make_media(values, play_error = null) {
+        const calls = [];
+        return {
+            calls,
+            error: null,
+            load: () => calls.push('load'),
+            play: async function () {
+                calls.push('play');
+                if (play_error) {
+                    throw play_error;
+                }
+            },
+            ...values,
+        };
+    }
+
+    function retry() {
+    }
 });
 
 describe('note_label', function () {

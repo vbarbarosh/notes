@@ -37,7 +37,8 @@ app.component('note-card', {
              v-on:dragleave="dragleave_note"
              v-on:drop="drop_note"
              v-bind:class="{dropping: dropping, active: (activeUid === note.uid)}"
-             class="note-card">
+             class="note-card"
+             tabindex="-1">
             <h2 class="rel flex-row-c gap5">
                 <note-calendar v-bind:value="note.uid" v-bind:data-u="note.uid" class="abs w64 h64" style="top:-32px;left:-96px;" />
                 <a v-bind:href="note.prefix" class="note-date" title="Open this note">{{ format_note_uid_date(note.uid) }}</a>
@@ -317,17 +318,21 @@ app.component('note-card', {
         note_actions: function () {
             const note = this.note;
             const out = [];
+            const jobs = []; // each as [its name, label, title]
             if (note.youtube_items.length) {
                 out.push({key: 'youtube-play', label: '▶️', title: 'Play YouTube', css: 'note-play-button', run: () => this.$emit('play-youtube', note, note.youtube_items[0])});
-                out.push({key: 'youtube-thumbnails', label: '🖼️', title: 'Extract YouTube thumbnails', disabled: !!this.note_active_job('youtube-thumbnails'), run: this.click_youtube_thumbnails});
-                out.push({key: 'youtube-mp3', label: '🎵', title: 'Extract YouTube MP3', disabled: !!this.note_active_job('youtube-mp3'), run: this.click_youtube_mp3});
-                out.push({key: 'youtube-video', label: '🎬', title: 'Download YouTube video', disabled: !!this.note_active_job('youtube-video'), run: this.click_youtube_video});
+                jobs.push(['youtube-thumbnails', '🖼️', 'Extract YouTube thumbnails']);
+                jobs.push(['youtube-mp3', '🎵', 'Extract YouTube MP3']);
+                jobs.push(['youtube-video', '🎬', 'Download YouTube video']);
             }
             if (has_facebook_reel(note.body)) {
-                out.push({key: 'facebook-reel', label: '📘', title: 'Download Facebook reel', disabled: !!this.note_active_job('facebook-reel'), run: this.click_facebook_reel});
+                jobs.push(['facebook-reel', '📘', 'Download Facebook reel']);
             }
             if (this.terminals) {
-                out.push({key: 'terminal', label: '🖥️', title: 'Open a terminal in this note', run: this.click_terminal});
+                jobs.push(['terminal', '🖥️', 'Open a terminal in this note']);
+            }
+            for (const [key, label, title] of jobs) {
+                out.push({key, label, title, disabled: this.is_job_active(key), run: () => this.start_job(key, title)});
             }
             if (this.note_has_pdf) {
                 out.push({key: 'pdf', label: 'PDF', title: 'Open PDF app', href: `/pdf.html?note=${note.uid}`, css: 'note-pdf-link'});
@@ -393,8 +398,9 @@ app.component('note-card', {
             this.menu_open = false;
             this.action_query = '';
         },
-        note_active_job: function (job_name) {
-            return this.note_jobs.find(v => v.job_name === job_name && v.bucket === 'active');
+        // A note may have several terminals at once.
+        is_job_active: function (job_name) {
+            return (job_name !== 'terminal') && this.note_jobs.some(v => (v.job_name === job_name) && (v.bucket === 'active'));
         },
         job_label: function (job) {
             return [
@@ -498,19 +504,28 @@ app.component('note-card', {
         },
         click_h2_copy: async function (event) {
             const elem = event.currentTarget;
-            await navigator.clipboard.writeText(this.note.body);
+            const key = 'copy';
+            failures_remove(key);
+            try {
+                await clipboard_write_text(this.note.body);
+            }
+            catch (error) {
+                failures_add({key, title: `Not copied: ${note_label(this.note.body)}`, error});
+                return;
+            }
             elem.classList.add('copied');
             await Promise.delay(900);
             elem.classList.remove('copied');
         },
         click_h2_paste: async function () {
-            const files = [];
-            const items = await navigator.clipboard.read();
-            for (const item of items) {
-                const blob = await item.getType('image/png');
-                files.push(new File([blob], 'image.png'));
+            const key = 'paste';
+            failures_remove(key);
+            try {
+                this.upload_files(await clipboard_read_pictures());
             }
-            this.upload_files(files);
+            catch (error) {
+                failures_add({key, title: 'Nothing was pasted', error});
+            }
         },
         click_h2_edit: async function () {
             this.$emit('edit', this.note);
@@ -538,8 +553,9 @@ app.component('note-card', {
             if (!action || action.disabled) {
                 return;
             }
-            this.run_action(action, event);
+            return this.run_action(action, event);
         },
+        // Returns what the action does: what goes wrong in it is told.
         run_action: function (action, event) {
             this.menu_open = false;
             this.action_query = '';
@@ -547,31 +563,36 @@ app.component('note-card', {
                 window.open(action.href, '_blank');
                 return;
             }
-            action.run(event);
+            return action.run(event);
         },
-        click_terminal: async function () {
-            const job = await api_jobs_create({job_name: 'terminal', note_uid: this.note.uid});
-            this.$emit('open-terminal', job);
-            this.$emit('refresh-jobs');
-        },
-        click_youtube_thumbnails: async function () {
-            await api_jobs_create({job_name: 'youtube-thumbnails', note_uid: this.note.uid});
-            this.$emit('refresh-jobs');
-        },
-        click_youtube_mp3: async function () {
-            await api_jobs_create({job_name: 'youtube-mp3', note_uid: this.note.uid});
-            this.$emit('refresh-jobs');
-        },
-        click_youtube_video: async function () {
-            await api_jobs_create({job_name: 'youtube-video', note_uid: this.note.uid});
-            this.$emit('refresh-jobs');
-        },
-        click_facebook_reel: async function () {
-            await api_jobs_create({job_name: 'facebook-reel', note_uid: this.note.uid});
+        start_job: async function (job_name, title) {
+            const key = `job:${this.note.uid}:${job_name}`;
+            failures_remove(key);
+            if (this.is_job_active(job_name)) {
+                return; // tried again, but only the answer had been lost
+            }
+            try {
+                const job = await api_jobs_create({job_name, note_uid: this.note.uid});
+                if (job.job_kind === 'terminal') {
+                    this.$emit('open-terminal', job);
+                }
+            }
+            catch (error) {
+                failures_add({key, title: `Not started: ${title}`, error, retry: () => this.start_job(job_name, title)});
+                return;
+            }
             this.$emit('refresh-jobs');
         },
         click_job_confirm: async function (job) {
-            await api_jobs_confirm({job_uid: job.uid});
+            const key = `confirm:${job.uid}`;
+            failures_remove(key);
+            try {
+                await api_jobs_confirm({job_uid: job.uid});
+            }
+            catch (error) {
+                failures_add({key, title: `Not confirmed: ${job.job_name}`, error, retry: () => this.click_job_confirm(job)});
+                return;
+            }
             this.$emit('refresh-jobs');
         },
         click_file_save: function (file) {
@@ -583,7 +604,11 @@ app.component('note-card', {
             this.upload_files(files);
         },
         paste_note: function (event) {
-            this.upload_files(get_event_files(event));
+            const files = get_event_files(event);
+            if (files.length) {
+                failures_remove('paste'); // what 📥 could not do is done
+            }
+            this.upload_files(files);
         },
         upload_files: function (files) {
             if (files.length) {

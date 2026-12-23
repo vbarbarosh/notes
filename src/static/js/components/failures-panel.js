@@ -56,6 +56,11 @@ function server_message(data)
     return (typeof text === 'string') && !/^\s*</.test(text) ? text.trim() : '';
 }
 
+// What fails where nobody has thought of it is told as well.
+app.config.errorHandler = function (error) {
+    failures_add({key: 'unforeseen', title: 'That did not work', error});
+};
+
 app.component('failures-panel', {
     template: `
         <transition-group name="failures-panel" tag="div" class="failures-panel" role="alert">

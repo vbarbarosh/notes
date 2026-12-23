@@ -307,6 +307,11 @@ function http_get_utf8(url, options)
     return http_data(axios.get(url, {...HTTP_GET_OPTIONS, responseType: 'text', ...options}));
 }
 
+function http_head(url, options)
+{
+    return http_data(axios.head(url, {...HTTP_GET_OPTIONS, ...options}));
+}
+
 function http_post_json(url, body, options)
 {
     return http_data(axios.post(url, body, {responseType: 'json', ...options}));
@@ -516,6 +521,89 @@ function format_date(d)
 function format_thousands(x)
 {
     return x.toString().replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',');
+}
+
+// Over plain HTTP a page has no clipboard, but the browser still copies what is selected in it.
+async function clipboard_write_text(text)
+{
+    if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const focused_elem = document.activeElement;
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.cssText = 'position:fixed;top:0;opacity:0'; // where it does not scroll the page
+    document.body.append(textarea);
+    textarea.select();
+    const is_copied = document.execCommand('copy');
+    textarea.remove();
+    focused_elem.focus({preventScroll: true});
+    if (!is_copied) {
+        throw new Error('The browser did not copy it');
+    }
+}
+
+async function clipboard_read_pictures()
+{
+    if (!navigator.clipboard) {
+        throw new Error('Without HTTPS the browser does not hand it over. Click into the note and paste with the keyboard');
+    }
+    const out = [];
+    for (const item of await navigator.clipboard.read()) {
+        if (item.types.includes('image/png')) {
+            out.push(new File([await item.getType('image/png')], 'image.png'));
+        }
+    }
+    if (!out.length) {
+        throw new Error('There is no picture in the clipboard');
+    }
+    return out;
+}
+
+// Plays a sound or a film, or tells why not; `retry` is what plays it again. One that ended
+// because another was chosen, or that waits for a click, is no failure.
+async function media_play(media, track, retry)
+{
+    failures_remove('play');
+    if (media.error) {
+        const {currentTime, duration} = media;
+        media.load(); // the server may be back by now
+        media.currentTime = (currentTime < duration) ? currentTime : 0; // Firefox puts one that broke off at its end
+    }
+    try {
+        await media.play();
+    }
+    catch (error) {
+        if (error.name === 'NotSupportedError') {
+            await media_tell(track, 'It is damaged, or of a kind this browser does not play', retry);
+        }
+    }
+}
+
+// For the event `error` of one that plays. Where it did not even begin, `media_play` tells.
+async function media_error(media, track, retry)
+{
+    if (Number.isNaN(media.duration)) {
+        return;
+    }
+    const {code, message} = media.error; // some browsers give no message
+    const reason = (code === MediaError.MEDIA_ERR_NETWORK)
+        ? 'The connection broke off'
+        : ['The browser stopped it', message].filter(Boolean).join(': ');
+    await media_tell(track, reason, retry);
+}
+
+// To the browser a file that did not come is the same as one it cannot read.
+async function media_tell({title, url}, reason, retry)
+{
+    const failure = {key: 'play', title: `Does not play: ${title}`};
+    const error = await http_head(url).then(() => new Error(reason), e => e);
+    if (error.response?.status === 404) {
+        failures_add({...failure, error: new Error('It is no longer on the server')});
+        return;
+    }
+    failures_add({...failure, error, retry});
 }
 
 function is_audio_file(file)
@@ -894,8 +982,12 @@ function get_event_files(event)
             return file;
         });
     }
-    // A picture taken from another page is a file without an entry.
-    return Array.from(transfer.items).map(v => v.webkitGetAsEntry() || v.getAsFile()).filter(Boolean);
+    // An entry gives its file as it is when it is sent. A picture taken from another page has
+    // none, and WebKit cannot read that of a picture in the clipboard.
+    return Array.from(transfer.items).map(function (item) {
+        const entry = item.webkitGetAsEntry();
+        return (entry?.isDirectory || (entry && event.dataTransfer)) ? entry : item.getAsFile();
+    }).filter(Boolean);
 }
 
 // The files among `items` and in the folders among them, inner ones too, and the folders

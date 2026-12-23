@@ -126,6 +126,30 @@ describe('the changes of a note', function () {
     }
 });
 
+describe('api_jobs_confirm', function () {
+    it('takes a job for confirmed that is gone already, when the list says the same', async function () {
+        const gone = Object.assign(new Error('404'), {response: {status: 404}});
+        assert.equal(await confirm(gone, async () => ({items: [{uid: 'other'}]})), 'confirmed');
+        assert.equal(await confirm(gone, async () => ({items: [{uid: 'x'}]})), '404');
+        assert.equal(await confirm(gone, () => Promise.reject(new Error('no list'))), '404'); // a proxy without its server
+        assert.equal(await confirm(new Error('Network Error'), null), 'Network Error');
+    });
+
+    function confirm(error, load_list) {
+        const page = vm.createContext({
+            document: {addEventListener: () => {}},
+            http_get_json: v => (v === '/api/v1/jobs') ? load_list() : assert.fail(v),
+            http_post_json: () => Promise.reject(error),
+            urlmod: v => v,
+            window: {addEventListener: () => {}},
+        });
+        for (const name of ['apis', 'in-turn']) {
+            vm.runInContext(fs.readFileSync(`${__dirname}/${name}.js`, 'utf8'), page);
+        }
+        return page.api_jobs_confirm({job_uid: 'x'}).then(() => 'confirmed', e => e.message);
+    }
+});
+
 function pause()
 {
     return new Promise(v => setTimeout(v, 1));

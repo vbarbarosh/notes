@@ -47,12 +47,13 @@ app.component('mini-player', {
                 class="mini-player-cover">
                 <video
                     v-if="(current_track?.kind === 'video')"
-                    v-on:ended="next"
+                    v-on:ended="on_ended"
                     v-on:play="on_play"
                     v-on:pause="on_pause"
                     v-on:timeupdate="on_timeupdate"
                     v-on:durationchange="on_durationchange"
                     v-on:loadedmetadata="on_loadedmetadata"
+                    v-on:error="on_error"
                     v-bind:key="current_track.url"
                     v-bind:src="current_track.url"
                     v-bind:poster="(current_track.cover_url || null)"
@@ -97,12 +98,13 @@ app.component('mini-player', {
             <div v-on:pointerdown="resize_start($event, 'cover')" class="mini-player-divider"></div>
             <audio
                 v-if="(current_track && current_track.kind !== 'video')"
-                v-on:ended="next"
+                v-on:ended="on_ended"
                 v-on:play="on_play"
                 v-on:pause="on_pause"
                 v-on:timeupdate="on_timeupdate"
                 v-on:durationchange="on_durationchange"
                 v-on:loadedmetadata="on_loadedmetadata"
+                v-on:error="on_error"
                 v-bind:key="current_track.url"
                 v-bind:src="current_track.url"
                 ref="media"
@@ -552,12 +554,24 @@ app.component('mini-player', {
             }
         },
         play: function (key) {
+            if (!this.tracks.some(v => v.key === key)) {
+                return; // deleted before it was tried again
+            }
             if (key !== this.state.key) {
                 this.state.position = 0;
             }
             this.state.key = key;
             this.state.hidden = false;
-            this.$nextTick(() => this.$refs.media?.play().catch(() => {}));
+            return this.play_current();
+        },
+        // By a click, or when the track before it has ended.
+        play_current: async function () {
+            await this.$nextTick();
+            const {media} = this.$refs;
+            const track = this.current_track;
+            if (media) {
+                await media_play(media, track, () => this.play(track.key));
+            }
         },
         hide: function () {
             this.state.hidden = true;
@@ -629,8 +643,8 @@ app.component('mini-player', {
             if (!audio) {
                 return;
             }
-            if (audio.paused) {
-                audio.play().catch(() => {});
+            if (audio.paused || audio.error) {
+                this.play_current();
             }
             else {
                 audio.pause();
@@ -752,6 +766,24 @@ app.component('mini-player', {
                 this.state.position = event.target.currentTime;
             }
         },
+        // Firefox calls one that broke off ended as well.
+        on_ended: function (event) {
+            if (!event.target.error) {
+                this.next();
+            }
+        },
+        on_error: function (event) {
+            if (event.target !== this.$refs.media) {
+                return;
+            }
+            // Of a track that only waits here nobody has to know.
+            if (this.playing) {
+                const track = this.current_track;
+                media_error(event.target, track, () => this.play(track.key));
+            }
+            this.playing = false;
+            this.state.was_playing = false;
+        },
         prev: function () {
             this.step(-1);
         },
@@ -768,7 +800,7 @@ app.component('mini-player', {
                 this.state.position = 0;
             }
             this.state.key = new_key;
-            this.$nextTick(() => this.$refs.media?.play().catch(() => {}));
+            this.play_current();
         },
         scroll_to_note: function (track) {
             if (!track?.note_uid) {

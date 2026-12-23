@@ -223,6 +223,11 @@ body {
     border-color: var(--color-focus);
 }
 
+/* It takes the focus of a click, so that what is pasted goes to it; Tab passes it by. */
+.note-card:focus {
+    outline: none;
+}
+
 .note-card.dropping {
     outline: 2px dashed #2486fd;
     background: var(--color-ok-soft);
@@ -769,6 +774,13 @@ body {
     aspect-ratio: 16 / 9;
     border: 0;
     background: #111;
+}
+
+.youtube-player audio,
+.youtube-player video {
+    display: block;
+    width: 100%;
+    max-height: 60vh;
 }
 
 .notes-empty {

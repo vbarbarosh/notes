@@ -150,15 +150,20 @@ describe('uploads-panel', function () {
 
 describe('get_event_files', function () {
     const entry = {isFile: true, name: 'a.txt'};
+    const folder = {isDirectory: true, name: 'photos'};
+    const file = {name: 'a.txt'};
     const picture = {name: 'image.png'};
     const items = [
-        {webkitGetAsEntry: () => entry},
+        {webkitGetAsEntry: () => entry, getAsFile: () => file},
+        {webkitGetAsEntry: () => folder, getAsFile: () => null},
         {webkitGetAsEntry: () => null, getAsFile: () => null}, // words
         {webkitGetAsEntry: () => null, getAsFile: () => picture},
     ];
-    it('gives what was dropped or pasted, with or without an entry', function () {
-        assert.deepEqual([...page.get_event_files({dataTransfer: {items}})], [entry, picture]);
-        assert.deepEqual([...page.get_event_files({clipboardData: {items}})], [entry, picture]);
+    it('gives what was dropped, with or without an entry', function () {
+        assert.deepEqual([...page.get_event_files({dataTransfer: {items}})], [entry, folder, picture]);
+    });
+    it('gives what was pasted, of a file the file itself', function () {
+        assert.deepEqual([...page.get_event_files({clipboardData: {items}})], [file, folder, picture]);
     });
     it('gives what was chosen, with the path inside the chosen folder', function () {
         const files = [{name: 'a.txt', webkitRelativePath: ''}, {name: 'b.txt', webkitRelativePath: 'photos/b.txt'}];
