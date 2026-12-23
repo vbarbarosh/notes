@@ -15,7 +15,8 @@ async function resolve_note(user_dir, note_uid)
     const [short_uid] = String(note_uid).split('-'); // the body of a request may hold anything
     const notes_root = `${user_dir}/notes`;
     const names = await fs_exists(notes_root) ? await fs_readdir(notes_root) : []; // a new user has no folder yet
-    const root_names = names.filter(v => v.split('-')[0] === short_uid);
+    // A hidden folder, such as .git, is no note: the list leaves it out as well.
+    const root_names = names.filter(v => !v.startsWith('.') && (v.split('-')[0] === short_uid));
     for (const [root_name, uid] of compute_note_uids(root_names)) {
         if ((uid === note_uid) || (root_name === note_uid)) {
             return {uid, root_name};

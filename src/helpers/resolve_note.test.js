@@ -28,6 +28,13 @@ describe('resolve_note', function () {
         }
     });
 
+    it('takes a hidden folder for no note, as the list does', async function () {
+        await make_folders('.git', `.${UID}`, `.${UID}-garden`);
+        for (const v of ['.git', `.${UID}`, `.${UID}-garden`, UID]) {
+            await assert.rejects(resolve_note(user_dir, v), {status: 404}, v);
+        }
+    });
+
     it('says the same to somebody who has no notes yet', async function () {
         await assert.rejects(resolve_note(user_dir, UID), {status: 404, message: `Note not found: ${UID}`});
     });

@@ -10,8 +10,9 @@ const EXT_MAX_BYTES = 20;
 // with it. What the API could not read back later is changed here.
 function path_from_upload_name(upload_name)
 {
-    const relative = upload_name.replace(/\0/g, '').replace(/\\/g, '_').split('/').map(shorten_name).join('/');
-    return /[^./]/.test(relative) ? relative : 'file'; // dots lead nowhere: `..` would be a file beside files/
+    const names = upload_name.replace(/\0/g, '').replace(/\\/g, '_').split('/').map(shorten_name);
+    // `..` would lead out of the note. Every other name stays whole, with the dot of `.env`.
+    return names.filter(v => !['', '.', '..'].includes(v)).join('/') || 'file';
 }
 
 // The end is cut off, and the extension stays.

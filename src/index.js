@@ -10,6 +10,7 @@ const express_log = require('@vbarbarosh/express-helpers/src/express_log');
 const express_params = require('@vbarbarosh/express-helpers/src/express_params');
 const express_routes = require('./helpers/express/express_routes');
 const express_run = require('./helpers/express/express_run');
+const express_send_file = require('./helpers/express/express_send_file');
 const express_send_text = require('./helpers/express/express_send_text');
 const express_static_html = require('./helpers/express/express_static_html');
 const file_meta_cache = require('./helpers/file_meta_cache');
@@ -18,7 +19,7 @@ const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
 const fs_path_dirname = require('@vbarbarosh/node-helpers/src/fs_path_dirname');
 const fs_path_resolve = require('@vbarbarosh/node-helpers/src/fs_path_resolve');
-const fs_path_safe_resolve = require('./helpers/fs_path_safe_resolve');
+const fs_path_strict_resolve = require('./helpers/fs_path_strict_resolve');
 const harden_download_headers = require('./helpers/harden_download_headers');
 const html_page_send = require('./helpers/html_page_send');
 const make = require('@vbarbarosh/type-helpers');
@@ -82,7 +83,7 @@ async function main()
                 next(new UserFriendlyError(`A user name has only letters, digits, "_" and "-": X-Auth-User is ${JSON.stringify(req.user_uid)}`));
                 return;
             }
-            req.user_dir = fs_path_safe_resolve(data_dir, `users/${req.user_uid}`);
+            req.user_dir = `${data_dir}/users/${req.user_uid}`;
         }
 
         next();
@@ -239,37 +240,33 @@ function static_cache_headers(res)
 async function data_fetch(req, res)
 {
     const rel = await resolve_note_path(req.user_dir, req.params.path?.join('/') ?? '');
-
-    const base = `${req.user_dir}/notes`;
-
-    let full;
-    try {
-        full = fs_path_safe_resolve(base, rel);
-    }
-    catch {
-        res.status(400).send('Invalid path');
-        return;
-    }
-
-    harden_download_headers(res, full);
-    res.sendFile(full);
+    send_note_file(res, fs_path_strict_resolve(`${req.user_dir}/notes`, rel));
 }
 
 // GET /r/{*path}.meta
 async function data_meta(req, res)
 {
     const rel = req.params.path?.join('/') ?? '';
+    const notes_root = `${req.user_dir}/notes`;
 
-    if (!rel) {
-        res.status(404).send('Not Found');
+    // A file may be called so itself, `.meta` or `x.meta`: then this is its address.
+    const file_path = fs_path_strict_resolve(notes_root, await resolve_note_path(req.user_dir, `${rel}.meta`));
+    if (await fs_exists(file_path)) {
+        send_note_file(res, file_path);
         return;
     }
 
     res.json(await file_meta_cache({
-        notes_root: `${req.user_dir}/notes`,
+        notes_root,
         notes_meta_root: `${req.user_dir}/notes.meta`,
         relative: await resolve_note_path(req.user_dir, rel),
     }));
+}
+
+function send_note_file(res, file_path)
+{
+    harden_download_headers(res, file_path);
+    express_send_file(res, file_path);
 }
 
 // GET /t/:size/{*path}
@@ -298,19 +295,19 @@ async function thumbnail(req, res)
     const source_file = `${req.user_dir}/notes/${meta.source.relative}`;
     if (meta.mime === 'image/svg+xml') {
         harden_download_headers(res, source_file);
-        res.type(meta.mime).sendFile(source_file);
+        express_send_file(res.type(meta.mime), source_file);
         return;
     }
 
     const thumbnail_file = `${req.user_dir}/thumbnails/${THUMBNAIL_VERSION}/${size}/notes/${meta.source.relative}`;
     if (await fs_exists(thumbnail_file)) {
-        res.type(meta.mime).sendFile(thumbnail_file);
+        express_send_file(res.type(meta.mime), thumbnail_file);
         return;
     }
 
     await fs_mkdirp(fs_path_dirname(thumbnail_file));
     await sharp(source_file).resize({width: size, fit: 'inside', withoutEnlargement: true}).toFile(thumbnail_file);
-    res.type(meta.mime).sendFile(thumbnail_file);
+    express_send_file(res.type(meta.mime), thumbnail_file);
 }
 
 function set_thumbnail_cache_headers(res, meta, size)

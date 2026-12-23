@@ -1,6 +1,7 @@
 const assert = require('assert');
 const child_process = require('child_process');
 const fs = require('fs/promises');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const sharp = require('sharp');
@@ -8,7 +9,8 @@ const {setTimeout: pause} = require('timers/promises');
 
 const NOTE_UID = '20260718_120000';
 
-// The whole server, run from a copy of src/ so that its data/ is an empty one.
+// The whole server, run from a copy of src/ so that its data/ is an empty one. The copy lies in a
+// folder with a dot in front, for an app may well lie in one.
 describe('server', function () {
     this.timeout(60000);
     let root;
@@ -18,7 +20,7 @@ describe('server', function () {
     let stderr = '';
 
     before(async function () {
-        root = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-server-'));
+        root = await fs.mkdtemp(path.join(os.tmpdir(), '.notes-server-'));
         await fs.cp(__dirname, path.join(root, 'src'), {recursive: true});
         await fs.symlink(path.resolve(__dirname, '..', 'node_modules'), path.join(root, 'node_modules'));
         await fs.mkdir(path.join(root, 'data', 'notes', NOTE_UID), {recursive: true});
@@ -85,7 +87,7 @@ describe('server', function () {
     it('never opens a file as a page on its own address when a script could run in it', async function () {
         const files_root = path.join(root, 'data', 'notes', NOTE_UID, 'files');
         await fs.mkdir(files_root, {recursive: true});
-        for (const name of ['a.html', 'a.svg', 'a.svgz', 'a.xml', 'a.xslt', 'a.rng', 'a.xsd', 'a.xhtml', 'a.mht']) {
+        for (const name of ['a.html', 'a.svg', 'a.svgz', 'a.xml', 'a.xslt', 'a.rng', 'a.xsd', 'a.xhtml', 'a.mht', '.a.html']) {
             await fs.writeFile(path.join(files_root, name), '<x/>');
             const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
             assert.equal(headers.get('content-disposition'), 'attachment', name);
@@ -95,6 +97,68 @@ describe('server', function () {
             await fs.writeFile(path.join(files_root, name), 'x');
             const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
             assert.equal(headers.get('content-disposition'), null, name);
+        }
+        for (const name of ['.html', 'a.html.meta']) {
+            await fs.writeFile(path.join(files_root, name), '<script>alert(1)</script>');
+            const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
+            assert.equal(headers.get('content-type'), 'application/octet-stream', name);
+            assert.equal(headers.get('x-content-type-options'), 'nosniff', name);
+        }
+    });
+
+    it('opens a file with a dot in front of its name, and not the one without it', async function () {
+        const files_root = path.join(root, 'data', 'notes', NOTE_UID, 'files');
+        const picture = await sharp({create: {width: 80, height: 60, channels: 3, background: 'red'}}).png().toBuffer();
+        await fs.mkdir(path.join(files_root, '.config'), {recursive: true});
+        await fs.writeFile(path.join(files_root, 'env'), 'without');
+        for (const name of ['.env', '.config/a.txt', '...', '.meta', '.x.meta', 'x.meta']) {
+            assert.equal((await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`)).status, 404, name);
+            await fs.writeFile(path.join(files_root, name), `text of ${name}`);
+            assert.equal(await read_ok(`/r/${NOTE_UID}/files/${name}`), `text of ${name}`);
+            assert.equal(await read_ok(`/api/v1/notes/${NOTE_UID}/files/${name}`), `text of ${name}`);
+            assert.equal(JSON.parse(await read_ok(`/r/${NOTE_UID}/files/${name}.meta`)).source.size, `text of ${name}`.length);
+        }
+        await fs.writeFile(path.join(files_root, '.a.png'), picture);
+        assert.match(await read_ok(`/t/64/${NOTE_UID}/files/.a.png`), /PNG/);
+        assert.match(await read_ok(`/t/64/${NOTE_UID}/files/.a.png`), /PNG/); // the one it has kept
+        await fs.writeFile(path.join(files_root, '.a.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
+        assert.match(await read_ok(`/t/64/${NOTE_UID}/files/.a.svg`), /^<svg/);
+    });
+
+    it('sends nothing of a hidden folder among the notes', async function () {
+        const dir = path.join(root, 'data', 'notes', '.git');
+        await fs.mkdir(dir);
+        await fs.writeFile(path.join(dir, 'config'), 'secret');
+        for (const address of ['/r/.git', '/r/.git/', '/r/.git/config', '/r//.git/config', '/r/.git/config.meta', '/api/v1/notes/.git', '/t/64/.git/config']) {
+            assert.equal((await fetch(`${base_url}${address}`)).status, 404, address);
+        }
+    });
+
+    it('goes no way out of a note, and takes two slashes for one', async function () {
+        await fs.writeFile(path.join(root, 'data', 'secret.txt'), 'secret');
+        for (const way of ['..', '%2e%2e', '../..', '..%2f..', '..%5c..', '%00']) {
+            for (const address of [`/r/${NOTE_UID}/${way}/secret.txt`, `/r/${NOTE_UID}/${way}/secret.txt.meta`, `/t/64/${NOTE_UID}/${way}/secret.txt`]) {
+                assert.equal(await read_status(address), 400, address);
+            }
+        }
+        for (const address of ['/r/', '/r//', '/r/../secret.txt', '/r/%2e%2e/secret.txt', '/r/..%2fsecret.txt', '/r/../secret.txt.meta', '/t/64/../secret.txt', '/r/.meta']) {
+            assert.equal(await read_status(address), 404, address);
+        }
+        assert.equal(await read_status('/r/%00/secret.txt'), 400);
+        assert.equal(await read_ok(`/r//${NOTE_UID}//README.md`), 'Test note\n');
+    });
+
+    it('keeps the notes of each user apart', async function () {
+        const as_alice = {headers: {'X-Auth-User': 'alice_1'}};
+        const alice_uid = '20260718_130000';
+        await fs.mkdir(path.join(root, 'data', 'users', 'alice_1', 'notes', alice_uid), {recursive: true});
+        await fs.writeFile(path.join(root, 'data', 'users', 'alice_1', 'notes', alice_uid, 'README.md'), 'Of Alice');
+        for (const address of [`/r/${alice_uid}/README.md`, `/api/v1/notes/${alice_uid}`]) {
+            assert.match(await (await fetch(`${base_url}${address}`, as_alice)).text(), /Of Alice/, address);
+            assert.equal((await fetch(`${base_url}${address}`)).status, 404, address);
+        }
+        for (const address of [`/r/${NOTE_UID}/README.md`, `/api/v1/notes/${NOTE_UID}`]) {
+            assert.equal((await fetch(`${base_url}${address}`, as_alice)).status, 404, address);
         }
     });
 
@@ -209,5 +273,13 @@ describe('server', function () {
         const response = await fetch(`${base_url}${address}`);
         assert.equal(response.status, 200, address);
         return response.text();
+    }
+
+    // With the address as it is: `fetch` makes `a/../b` a `b` before it asks.
+    function read_status(address) {
+        const {hostname, port} = new URL(base_url);
+        return new Promise(function (resolve, reject) {
+            http.get({hostname, port, path: address}, v => resolve(v.resume().statusCode)).on('error', reject);
+        });
     }
 });

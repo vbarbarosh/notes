@@ -46,6 +46,16 @@ describe('fs_write_unique_file', function () {
         assert.equal(path.basename(first_separator), 'my-image_v1-2.png');
     });
 
+    it('keeps a dot in front of a name, also in the name of the second file', async function () {
+        for (const name of ['.env', '.env.local', '.config/a.json']) {
+            await fs_write_unique_file(root, file(name, 'first'));
+            await fs_write_unique_file(root, file(name, 'second'));
+        }
+
+        assert.deepEqual((await fs.readdir(root)).sort(), ['.config', '.env', '.env.local', '.env_2', '.env_2.local']);
+        assert.deepEqual((await fs.readdir(path.join(root, '.config'))).sort(), ['a.json', 'a_2.json']);
+    });
+
     it('keeps colliding uploads in the same sanitized directory', async function () {
         const first = await fs_write_unique_file(root, file('../nested/image.png', 'first'));
         const second = await fs_write_unique_file(root, file('../nested/image.png', 'second'));

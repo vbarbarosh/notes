@@ -2,7 +2,7 @@ const UserFriendlyError = require('@vbarbarosh/node-helpers/src/errors/UserFrien
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
 const fs_path_dirname = require('@vbarbarosh/node-helpers/src/fs_path_dirname');
 const fs_path_safe_relative = require('./fs_path_safe_relative');
-const fs_path_safe_resolve = require('./fs_path_safe_resolve');
+const fs_path_strict_resolve = require('./fs_path_strict_resolve');
 const fs_rename = require('@vbarbarosh/node-helpers/src/fs_rename');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const path_from_upload_name = require('./path_from_upload_name');
@@ -17,7 +17,7 @@ async function fs_write_over_file(root, file)
 
 async function fs_write_over_file_buf(root, relative, buffer)
 {
-    const file_path = fs_path_safe_resolve(root, path_from_upload_name(relative));
+    const file_path = fs_path_strict_resolve(root, path_from_upload_name(relative));
     const path = fs_path_safe_relative(root, file_path);
 
     if (!path.startsWith('apps/')) {
@@ -41,7 +41,7 @@ async function fs_write_over_file_buf(root, relative, buffer)
 // }
 async function fs_write_over_file_disk(root, relative, uploaded_file)
 {
-    const file_path = fs_path_safe_resolve(root, path_from_upload_name(relative));
+    const file_path = fs_path_strict_resolve(root, path_from_upload_name(relative));
     const path = fs_path_safe_relative(root, file_path);
 
     if (!path.startsWith('apps/')) {

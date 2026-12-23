@@ -257,6 +257,15 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The server no longer prints an error each time somebody leaves in the middle of
   a film.
 
+- A file whose name begins with a dot, such as `.env` or what lies in `.github/`,
+  keeps its name in a note, and opens. It lost the dot when it was attached, and one
+  made on the files page was "Not Found" after a reload. With an `env` in the same
+  note that page showed the text of `env` as that of `.env`, and a change there wrote
+  it over the right one. Files attached before keep the name they got.
+- The app runs in a folder with a dot in its path, such as `~/.local/notes`: no file
+  and no picture of a note opened there.
+- A file whose name ends in `.meta` opens.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

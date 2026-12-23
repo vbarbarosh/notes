@@ -7,6 +7,7 @@ const items = [
     ['.gitignore', '.gitignore'],
     ['project/.env', 'project/.env'],
     ['...and more.txt', '...and more.txt'],
+    ['.../..a', '.../..a'],
 
     // Names that could not be stored or read back
     ['folder\\file.txt', 'folder_file.txt'],
@@ -14,6 +15,14 @@ const items = [
     ['', 'file'],
     ['..', 'file'],
     ['./..', 'file'],
+
+    // Names that lead out of the note
+    ['../../etc/passwd', 'etc/passwd'],
+    ['/etc/passwd', 'etc/passwd'],
+    ['a/../../b', 'a/b'],
+    ['./a//b/', 'a/b'],
+    ['.\0./b', 'b'],
+    [`..${'\uFFFD'.repeat(100)}/b`, 'b'], // cut, it would be `..`
 
     // 240 bytes and not one more: whole letters, with the extension
     [`${'a'.repeat(236)}.pdf`, `${'a'.repeat(236)}.pdf`],

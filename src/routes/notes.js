@@ -4,6 +4,7 @@ const cache_api_notes = require('../helpers/cache_api_notes');
 const cache_api_notes_invalidate = require('../helpers/cache_api_notes_invalidate');
 const compute_note_uids = require('../helpers/compute_note_uids');
 const crypto = require('crypto');
+const express_send_file = require('../helpers/express/express_send_file');
 const express_upload = require('../helpers/express/express_upload');
 const file_meta_cache = require('../helpers/file_meta_cache');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
@@ -168,7 +169,7 @@ async function notes_file_fetch(req, res)
     }
 
     harden_download_headers(res, target.file_path);
-    res.sendFile(target.file_path);
+    express_send_file(res, target.file_path);
 }
 
 // POST /api/v1/notes

@@ -144,6 +144,24 @@ describe('notes on the disk', function () {
         assert.deepEqual(items[0].files.map(v => v.path), ['folder_file.txt']);
     });
 
+    it('stores a file under its own name when a dot is in front of it, whichever way it comes', async function () {
+        const url = `/api/v1/notes/${NOTE_UID}/files`;
+        const ways = {
+            POST: v => app.send_file('POST', url, 'file', v, 'text'),
+            PUT: v => app.send_file('PUT', `${url}/${v}`, 'file', 'x', 'text'),
+            PATCH: v => app.send_file('PUT', `${url}/x`, 'file', 'x', 'text').then(() => app.send_json('PATCH', `${url}/x`, {path: v})),
+        };
+        for (const [method, send] of Object.entries(ways)) {
+            for (const name of ['.env', '.config/.a/b.txt', '...']) {
+                const response = await send(`${method}/${name}`);
+                assert.equal(response.ok, true);
+                const file = await response.json();
+                assert.equal(file.path, `${method}/${name}`);
+                assert.equal(await (await app.send_json('GET', file.url)).text(), 'text');
+            }
+        }
+    });
+
     it('keeps no file of a request that it refuses', async function () {
         const files_root = path.join(notes_root, NOTE_UID, 'files');
         await fs.mkdir(path.join(files_root, 'docs'), {recursive: true});

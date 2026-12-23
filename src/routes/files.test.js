@@ -34,6 +34,12 @@ describe('chunked upload routes', function () {
         assert.deepEqual(await app.read_temp_uploads(), []);
     });
 
+    it('keeps a dot in front of a name', async function () {
+        const upload_id = await start('.config/.env', 1);
+        await send_chunk(upload_id, 0, 'content');
+        assert.equal((await (await assemble(upload_id, NOTE_UID)).json()).path, '.config/.env');
+    });
+
     it('stores into the notes of the user only', async function () {
         const outside = path.join(app.user_dir, 'outside');
         await fs.mkdir(outside);

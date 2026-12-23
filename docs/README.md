@@ -35,7 +35,8 @@ opened. A longer text is attached as a file.
 
 A note is a folder, named by its uid, the second it was made in, or by the uid and
 a name: `20260718_120000-garden`. `:note_uid`, here and in the other routes, is the
-uid or the whole name of the folder, encoded.
+uid or the whole name of the folder, encoded. A folder with a dot in front of its name,
+such as `.git`, is no note.
 
 A copy of such a folder has the same uid. It stays with the one whose name the
 others begin with, as `20260718_120000-old` begins with `20260718_120000`; the `uid`
@@ -56,10 +57,11 @@ DELETE /api/v1/notes/:note_uid/files/*             Move a file to trash
 
 A request takes one file, of up to 50 MB, and five minutes: then the server cuts it.
 
-`POST` stores the file under the name it was sent with, folders included. A backslash
-becomes `_`, and a name longer than 240 bytes is cut, its extension kept. When the name
-is taken, the file gets a number: `photo_2.jpg`. With `?overwrite=1` it takes the place
-of the other one, but only below `apps/`.
+`POST` stores the file under the name it was sent with, folders included, and the dot
+in front of `.env` too. `.` and `..` are left out, a backslash becomes `_`, and a name
+longer than 240 bytes is cut, its extension kept. When the name is taken, the file gets
+a number: `photo_2.jpg`. With `?overwrite=1` it takes the place of the other one, but
+only below `apps/`.
 
 ## Chunked uploads
 
@@ -108,6 +110,8 @@ GET /r/:note_uid    Open the single-note page
 GET /t/:size/*      Get an image thumbnail; size must be 32–2048
 GET /r/*            Read note resources and files
 ```
+
+A file that is itself called `x.meta` is sent at that address, not the metadata of `x`.
 
 # Adding standalone apps
 
