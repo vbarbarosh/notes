@@ -146,6 +146,15 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - A picture pasted into a note while its text is being edited is shown at once.
 
+- A folder dropped or pasted into a note is stored whole. Of more than 100 files
+  the rest was left out without a word, and one inner folder that could not be
+  read lost them all. A file over 50 MB keeps its folder, and what could not be
+  read is named and can be tried again.
+
+- A note can be saved while many files are on their way: four go at a time, and
+  "Stop" keeps back those that wait. Their list stays inside the window, and the
+  browser asks before the page is closed on them.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

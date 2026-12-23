@@ -2,44 +2,45 @@
 // do_upload_file(note_uid, file) and gets the file as the note lists it; the
 // panel shows itself while uploads run.
 
-const uploads_list = Vue.reactive([]);
+const uploads = Vue.reactive({rows: [], count: 0}); // `count` is with those that wait
+const uploads_waiting = [];
 let uploads_uid_seq = 0;
 
+const UPLOADS_AT_ONCE = 4; // a browser opens six connections to a server: a save finds one free
+const UPLOADS_NAMED = 20; // how many a message names
 const CHUNKED_UPLOAD_THRESHOLD = 50*1024*1024; // 50 MB
 const CHUNK_SIZE = 10*1024*1024; // 10 MB per chunk
 
-async function do_upload_file(note_uid, file)
+// `item` is a file, or the entry of a dropped one, which is read when its turn comes.
+async function do_upload_file(note_uid, item)
 {
-    const uid = ++uploads_uid_seq;
-    const name = file.name || String(file.fullPath || '').split('/').filter(Boolean).pop() || 'file';
-    uploads_list.push({uid, name, progress: 0});
+    const name = item.name || String(item.fullPath || '').split('/').filter(Boolean).pop() || 'file';
+    const row = Vue.reactive({uid: ++uploads_uid_seq, name, progress: 0});
+    await upload_begin(row);
     try {
+        const file = await read_upload(item);
         if (file.size > CHUNKED_UPLOAD_THRESHOLD) {
-            return await do_upload_file_chunked(note_uid, file, uid);
+            return await do_upload_file_chunked(note_uid, file, row);
         }
         return await api_notes_upload_file({
             note_uid,
             file,
             onProgress: function (event) {
-                const item = uploads_list.find(v => v.uid === uid);
-                if (item && event.total) {
-                    item.progress = Math.round(event.loaded/event.total*100);
+                if (event.total) {
+                    row.progress = Math.round(event.loaded/event.total*100);
                 }
             },
         });
     }
     finally {
-        const i = uploads_list.findIndex(v => v.uid === uid);
-        if (i !== -1) {
-            uploads_list.splice(i, 1);
-        }
+        upload_end(row);
     }
 }
 
-async function do_upload_file_chunked(note_uid, file, uid)
+async function do_upload_file_chunked(note_uid, file, row)
 {
     const total_chunks = Math.ceil(file.size/CHUNK_SIZE);
-    const filename = file.name || String(file.fullPath || '').split('/').filter(Boolean).pop() || 'file';
+    const filename = file.fullPath || file.name || 'file'; // with its folders, as a smaller file
 
     const {upload_id} = await api_files_upload_start({filename, total_chunks, total_size: file.size});
 
@@ -51,9 +52,8 @@ async function do_upload_file_chunked(note_uid, file, uid)
             chunk_index: i,
             chunk,
             onProgress: function (event) {
-                const item = uploads_list.find(v => v.uid === uid);
-                if (item && event.total) {
-                    item.progress = Math.round((i + event.loaded/event.total)/total_chunks*100);
+                if (event.total) {
+                    row.progress = Math.round((i + event.loaded/event.total)/total_chunks*100);
                 }
             },
         });
@@ -62,42 +62,138 @@ async function do_upload_file_chunked(note_uid, file, uid)
     return api_files_upload_assemble({upload_id, note_uid});
 }
 
-// Uploads every file it can, and calls `refresh` for those. The ones that failed
-// are told in one message, where they can be tried again.
-async function do_upload_files(note_uid, files, refresh)
+// Waits till fewer than UPLOADS_AT_ONCE are on their way. Fails when it is stopped before.
+async function upload_begin(row)
 {
-    const errors = await Promise.all(files.map(v => do_upload_file(note_uid, v).then(() => null, e => e)));
-    const failed_files = files.filter((v, i) => errors[i]);
-    const is_any_stored = failed_files.length < files.length;
+    ++uploads.count;
+    if (uploads.rows.length < UPLOADS_AT_ONCE) {
+        uploads.rows.push(row);
+        return;
+    }
+    await new Promise((resolve, reject) => uploads_waiting.push({row, resolve, reject}));
+}
+
+function upload_end(row)
+{
+    --uploads.count;
+    const index = uploads.rows.indexOf(row);
+    const next = uploads_waiting.shift();
+    if (!next) {
+        uploads.rows.splice(index, 1);
+        return;
+    }
+    uploads.rows.splice(index, 1, next.row); // in the same place: no other row moves
+    next.resolve();
+}
+
+// Those on their way go on, there are few of them.
+function uploads_stop()
+{
+    const stopped = uploads_waiting.splice(0);
+    uploads.count -= stopped.length;
+    for (const {reject} of stopped) {
+        reject(new Error('Stopped'));
+    }
+}
+
+// A file the browser cannot read is not sent: in Safari its upload never ends, elsewhere it
+// fails as if the server were at fault.
+async function read_upload(item)
+{
+    try {
+        const file = await read_file(item);
+        await (file.size ? file.slice(0, 1) : file).arrayBuffer(); // a part of an empty one is never read
+        return file;
+    }
+    catch (error) {
+        throw upload_unreadable_error(error);
+    }
+}
+
+function upload_unreadable_error(cause)
+{
+    return Object.assign(new Error('The browser could not read it', {cause}), {is_unreadable: true});
+}
+
+// Uploads every file it can of `items`, those in folders too, and calls `refresh` for them.
+// What failed is told in one message, where it can be tried again.
+async function do_upload_files(note_uid, items, refresh)
+{
+    const key = `upload:${++uploads_uid_seq}`;
+    const {files, unread} = await read_folders(items);
+    const count = files.length + unread.length;
+    if (!count) {
+        failures_add({key, title: `Not uploaded: ${upload_names(items)}`, error: new Error('The folder is empty')});
+        return;
+    }
+    const failed = unread.map(v => ({item: v, error: upload_unreadable_error()}));
+    await Promise.all(files.map(v => do_upload_file(note_uid, v).catch(e => failed.push({item: v, error: e}))));
+    const is_any_stored = failed.length < count;
     if (is_any_stored) {
         await refresh();
     }
-    if (failed_files.length) {
-        const count = is_any_stored ? `, ${failed_files.length} of ${files.length} files` : '';
+    if (failed.length) {
+        const failed_items = failed.map(v => v.item);
+        const summary = is_any_stored ? `, ${failed.length} of ${count} files` : '';
         failures_add({
-            key: `upload:${++uploads_uid_seq}`,
-            title: `Not uploaded${count}: ${failed_files.map(v => v.name).join(', ')}`,
-            error: errors.find(Boolean),
-            retry: () => do_upload_files(note_uid, failed_files, refresh),
+            key,
+            title: `Not uploaded${summary}: ${upload_names(failed_items)}`,
+            error: failed[0].error,
+            retry: () => do_upload_files(note_uid, failed_items, refresh),
         });
     }
 }
 
+function upload_names(items)
+{
+    const names = items.slice(0, UPLOADS_NAMED).map(v => v.name).join(', ');
+    return (items.length > UPLOADS_NAMED) ? `${names} and ${items.length - UPLOADS_NAMED} more` : names;
+}
+
 app.component('uploads-panel', {
     template: `
-        <div v-if="uploads.length" class="upload-progress-panel">
-            <div class="upload-progress-title">Uploading {{ uploads.length }} file{{ uploads.length !== 1 ? 's' : '' }}</div>
-            <div v-for="upload in uploads" v-bind:key="upload.uid" class="upload-progress-item">
-                <div class="upload-progress-name" v-bind:title="upload.name">{{ upload.name }}</div>
+        <div v-if="uploads.count" class="upload-progress-panel">
+            <div class="upload-progress-title">
+                <div>Uploading {{ uploads.count }} file{{ uploads.count !== 1 ? 's' : '' }}</div>
+                <button v-if="uploads.count > uploads.rows.length" v-on:click="click_stop" type="button">Stop</button>
+            </div>
+            <div v-for="row in uploads.rows" v-bind:key="row.uid" class="upload-progress-item">
+                <div class="upload-progress-name" v-bind:title="row.name">{{ row.name }}</div>
                 <div class="upload-progress-bar-wrap">
-                    <div class="upload-progress-bar" v-bind:style="{width: upload.progress + '%'}"></div>
+                    <div class="upload-progress-bar" v-bind:style="{width: row.progress + '%'}"></div>
                 </div>
-                <div class="upload-progress-pct">{{ upload.progress }}%</div>
+                <div class="upload-progress-pct">{{ row.progress }}%</div>
             </div>
         </div>
     `,
     data: function () {
-        return {uploads: uploads_list};
+        return {uploads};
+    },
+    computed: {
+        is_busy: function () {
+            return this.uploads.count > 0;
+        },
+    },
+    watch: {
+        // What is not sent yet goes with the page: the browser asks before it leaves.
+        is_busy: function (is_busy) {
+            if (is_busy) {
+                window.addEventListener('beforeunload', this.beforeunload_window);
+            }
+            else {
+                window.removeEventListener('beforeunload', this.beforeunload_window);
+            }
+        },
+    },
+    methods: {
+        beforeunload_window: function (event) {
+            event.preventDefault();
+            // Safari and older Chrome ask only for this one.
+            event.returnValue = '';
+        },
+        click_stop: function () {
+            uploads_stop();
+        },
     },
 });
 
@@ -111,11 +207,13 @@ css`
         border: 1px solid var(--color-line);
         border-radius: 10px;
         padding: 12px 16px;
-        min-width: 280px;
+        box-sizing: border-box;
+        width: min(340px, calc(100vw - 40px));
         box-shadow: 0 4px 16px var(--color-shadow-menu);
         z-index: 1000;
     }
-    .upload-progress-title { font-weight: 600; margin-bottom: 8px; font-size: 13px; color: var(--color-text-2); }
+    .upload-progress-title { display: flex; justify-content: space-between; align-items: center; min-height: 26px; margin-bottom: 8px; font-weight: 600; font-size: 13px; color: var(--color-text-2); }
+    .upload-progress-title button { font-size: 13px; }
     .upload-progress-item { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
     .upload-progress-item:last-child { margin-bottom: 0; }
     .upload-progress-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }

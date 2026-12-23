@@ -713,6 +713,9 @@ async function notes_new_error_text(error)
     if (error.is_signed_out || (!error.response && await notes_new_is_signed_out())) {
         return 'you are signed out. Open the notes in another tab, sign in there, then try again';
     }
+    if (error.is_unreadable) {
+        return 'the browser could not read the file';
+    }
     if (!error.response) {
         return 'the server did not answer';
     }

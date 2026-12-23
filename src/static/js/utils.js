@@ -883,30 +883,66 @@ function clean_youtube_id(value)
     return /^[A-Za-z0-9_-]{6,}$/.test(id) ? id : null;
 }
 
-async function get_event_files(event, options = {})
+// What was chosen, dropped or pasted: files, and folders as entries. It comes before the
+// first await, after which a drop and a paste are empty.
+function get_event_files(event)
 {
-    const limit = options.limit ?? Number.MAX_SAFE_INTEGER;
-    if (!event.dataTransfer) {
-        return Array.from(event.target.files).slice(0, limit).map(function (file) {
+    const transfer = event.dataTransfer || event.clipboardData;
+    if (!transfer) {
+        return Array.from(event.target.files).map(function (file) {
             file.fullPath ??= `/${file.webkitRelativePath || file.name}`;
             return file;
         });
     }
-    const out = [];
-    const buf = Array.from(event.dataTransfer.items).map(v => v.webkitGetAsEntry()).filter(Boolean);
-    while (buf.length) {
-        const entry = buf.pop();
-        if (entry.isFile) {
-            const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
-            file.fullPath = entry.fullPath;
-            out.push(file);
-            if (out.length >= limit) {
-                break;
+    // A picture taken from another page is a file without an entry.
+    return Array.from(transfer.items).map(v => v.webkitGetAsEntry() || v.getAsFile()).filter(Boolean);
+}
+
+// The files among `items` and in the folders among them, inner ones too, and the folders
+// that could not be read.
+async function read_folders(items)
+{
+    const all = [...items];
+    const unread = [];
+    for (const item of all) {
+        if (!item.isDirectory) {
+            continue;
+        }
+        try {
+            for (const entry of await read_folder(item)) {
+                all.push(entry); // an inner folder gets its turn in this same loop
             }
         }
-        else if (entry.isDirectory) {
-            buf.push(...await new Promise((resolve, reject) => entry.createReader().readEntries(resolve, reject)));
+        catch (error) {
+            console.warn(`Not read: ${item.fullPath}`, error);
+            unread.push(item);
         }
     }
-    return out;
+    return {files: all.filter(v => !v.isDirectory), unread};
+}
+
+// A reader gives its entries in no order, in parts of 100 at most, then an empty part.
+async function read_folder(folder)
+{
+    const entries = [];
+    const reader = folder.createReader();
+    while (true) {
+        const part = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (!part.length) {
+            const {compare} = new Intl.Collator(undefined, {numeric: true});
+            return entries.sort((a, b) => compare(a.name, b.name));
+        }
+        entries.push(...part);
+    }
+}
+
+// `item` is a file already, or the entry of one, which gives the file as it is now.
+async function read_file(item)
+{
+    if (!item.isFile) {
+        return item;
+    }
+    const file = await new Promise((resolve, reject) => item.file(resolve, reject));
+    file.fullPath = item.fullPath;
+    return file;
 }

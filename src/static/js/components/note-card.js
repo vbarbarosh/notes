@@ -363,8 +363,9 @@ app.component('note-card', {
         note_file_summary: function () {
             const files = this.filtered_note_files;
             const total_size = files.reduce((sum, file) => sum + Number(file.size || 0), 0);
-            const filtered_count = this.file_query.trim() ? ` of ${this.note.files.length}` : '';
-            return `${files.length}${filtered_count} file${files.length === 1 ? '' : 's'} · ${format_bytes(total_size)} total`;
+            const count = this.note.files.length;
+            const filtered_count = this.file_query.trim() ? `${files.length} of ` : '';
+            return `${filtered_count}${count} file${count === 1 ? '' : 's'} · ${format_bytes(total_size)} total`;
         },
     },
     created: function () {
@@ -576,13 +577,13 @@ app.component('note-card', {
         click_file_save: function (file) {
             window.open(file.url, '_blank');
         },
-        change_note_files: async function (event) {
-            const files = await get_event_files(event);
+        change_note_files: function (event) {
+            const files = get_event_files(event);
             event.target.value = '';
             this.upload_files(files);
         },
         paste_note: function (event) {
-            this.upload_files(Array.from(event.clipboardData.files));
+            this.upload_files(get_event_files(event));
         },
         upload_files: function (files) {
             if (files.length) {
@@ -603,11 +604,11 @@ app.component('note-card', {
                 this.dropping = false;
             }
         },
-        drop_note: async function (event) {
+        drop_note: function (event) {
             event.preventDefault();
             this.drag_depth = 0;
             this.dropping = false;
-            this.upload_files(await get_event_files(event));
+            this.upload_files(get_event_files(event));
         },
     },
 });
