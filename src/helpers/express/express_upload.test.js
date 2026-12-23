@@ -1,3 +1,4 @@
+const UserFriendlyError = require('@vbarbarosh/node-helpers/src/errors/UserFriendlyError');
 const assert = require('assert');
 const express_upload = require('./express_upload');
 const fs = require('fs');
@@ -11,7 +12,7 @@ describe('express_upload', function () {
         app = await test_server([
             {req: 'POST /move', fn: express_upload({field: 'file', max_mb: 1}, move_file)},
             {req: 'POST /leave', fn: express_upload({field: 'file', max_mb: 1}, (req, res) => res.json({name: req.file?.originalname}))},
-            {req: 'POST /fail', fn: express_upload({field: 'file', max_mb: 1}, () => Promise.reject(new Error('refused')))},
+            {req: 'POST /fail', fn: express_upload({field: 'file', max_mb: 1}, () => Promise.reject(new UserFriendlyError('refused')))},
         ]);
     });
 
@@ -35,11 +36,27 @@ describe('express_upload', function () {
         assert.deepEqual(await app.read_temp_uploads(), []);
     });
 
+    it('tells a file that is too large from a form that is broken', async function () {
+        const large = new FormData();
+        large.append('file', new Blob([Buffer.alloc(1024*1024 + 1)]), 'a.txt');
+        const head = '--x\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\ntext';
+        const items = [
+            [{body: large}, 413, 'The file is larger than 1 MB'],
+            [{body: head, headers: {'Content-Type': 'multipart/form-data; boundary=x'}}, 400, 'Unexpected end of form'],
+            [{body: head, headers: {'Content-Type': 'multipart/form-data'}}, 400, 'Multipart: Boundary not found'],
+        ];
+        for (const [options, status, error] of items) {
+            const response = await fetch(`${app.base_url}/leave`, {method: 'POST', ...options});
+            assert.deepEqual([response.status, await response.json()], [status, {error}]);
+        }
+        assert.deepEqual(await app.read_temp_uploads(), []);
+    });
+
     it('keeps no part of a file that the disk has no room for', async function () {
         const {write, writev} = fs;
         Object.assign(fs, {write: refuse_to_write, writev: refuse_to_write});
         try {
-            assert.equal(await send('/move', [['file', 'a.txt', 'text']]), '{"error":"no room"}');
+            assert.equal(await send('/move', [['file', 'a.txt', 'text']]), '{"error":"No room left on the disk of the server"}');
         }
         finally {
             Object.assign(fs, {write, writev});
@@ -48,7 +65,7 @@ describe('express_upload', function () {
     });
 
     function refuse_to_write(...args) {
-        args.at(-1)(new Error('no room'));
+        args.at(-1)(Object.assign(new Error('no space left on device'), {code: 'ENOSPC', syscall: 'write'}));
     }
 
     async function move_file(req, res) {

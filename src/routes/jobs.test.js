@@ -25,8 +25,12 @@ describe('jobs routes', function () {
     afterEach(() => app.close());
 
     it('starts a job for a note of the user, and for nothing else', async function () {
-        for (const note_uid of ['20260718_120001', `../notes/${NOTE_UID}`, '']) {
+        for (const note_uid of ['20260718_120001', `../notes/${NOTE_UID}`]) {
             assert.equal((await start_job(note_uid)).status, 404, note_uid);
+        }
+        for (const note_uid of ['', undefined]) {
+            const response = await start_job(note_uid);
+            assert.deepEqual([response.status, await response.json()], [400, {error: 'note_uid is required'}]);
         }
 
         const response = await start_job(NOTE_UID);

@@ -53,7 +53,8 @@ describe('chunked upload routes', function () {
         await send_chunk(upload_id, 1, 'two');
         await fs.writeFile(path.join(note_dir, 'files'), 'no folder');
 
-        assert.equal((await assemble(upload_id, NOTE_UID)).status, 500);
+        const response = await assemble(upload_id, NOTE_UID);
+        assert.deepEqual([response.status, await response.json()], [409, {error: 'One of the folders in the path is a file'}]);
         assert.deepEqual(await read_uploads(), []);
         assert.equal((await assemble(upload_id, NOTE_UID)).status, 404);
     });

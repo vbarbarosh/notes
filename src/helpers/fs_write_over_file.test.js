@@ -1,3 +1,4 @@
+const UserFriendlyError = require('@vbarbarosh/node-helpers/src/errors/UserFriendlyError');
 const assert = require('assert');
 const fs = require('fs/promises');
 const fs_write_over_file = require('./fs_write_over_file');
@@ -24,11 +25,12 @@ describe('fs_write_over_file', function () {
         assert.equal(await fs.readFile(second, 'utf8'), 'second');
     });
 
-    it('throws when the file is not under apps/', async function () {
-        await assert.rejects(
-            fs_write_over_file(root, file('image.png', 'image')),
-            /overwrite=1 is only allowed for files under apps\//
-        );
+    it('refuses a file that is not under apps/, and says so', async function () {
+        for (const v of [file('image.png', 'image'), {originalname: 'image.png', path: path.join(root, 'temp')}]) {
+            const error = await fs_write_over_file(root, v).catch(e => e);
+            assert.equal(error instanceof UserFriendlyError, true);
+            assert.equal(error.message, 'overwrite=1 is only allowed for files under apps/');
+        }
     });
 });
 

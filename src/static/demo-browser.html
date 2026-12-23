@@ -215,6 +215,7 @@
 <script src="/js/decode-text.js"></script>
 <script src="/js/in-turn.js"></script>
 <script src="/js/keep-line-ends.js"></script>
+<script src="/js/server-message.js"></script>
 </head>
 <body>
 <div class="app">
@@ -689,7 +690,7 @@ async function open_file(file)
     await request_in_turn(state.note.uid, `files/${file.path}`, async function () {});
     const response = await app_fetch(file.url);
     if (!response.ok) {
-      throw new Error(`Could not load file: ${response.status}`);
+      throw new Error(`Could not load file: ${server_message(await response.text()) || response.status}`);
     }
     const blob = await response.blob();
     const decoded = is_editable_file(file) ? decode_text(new Uint8Array(await blob.arrayBuffer())) : null;
@@ -1094,7 +1095,7 @@ async function api_request(method, url, options = {})
   }
   const response = await app_fetch(url, {method, headers, body, signal: options.signal});
   if (!response.ok) {
-    const message = await response.text();
+    const message = server_message(await response.text());
     throw new Error(message || `${response.status} ${response.statusText}`);
   }
   if (response.status === 204 || response.headers.get('content-length') === '0') {

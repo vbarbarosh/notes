@@ -18,6 +18,7 @@ const SELECTORS = {
 // up, and hold no more than what the component asks them.
 describe('markdown', function () {
     let component;
+    let options;
     let page;
 
     beforeEach(function () {
@@ -26,7 +27,7 @@ describe('markdown', function () {
             app: {component: (name, options) => component = options},
             css: function () {},
             html: function () {},
-            markdownit: () => ({linkify: {set: function () {}}, render: v => `<p>${v}</p>`}),
+            markdownit: v => (options = v) && {linkify: {set: function () {}}, render: vv => `<p>${vv}</p>`},
             window: {},
         });
         vm.runInContext(fs.readFileSync(`${__dirname}/markdown.js`, 'utf8'), page);
@@ -81,6 +82,24 @@ describe('markdown', function () {
         assert.equal(safe_html({value: 'the text', prefix: PREFIX}), root.innerHTML);
         assert.equal(image.attrs.src, `${PREFIX}files/a.png`);
         assert.equal(options.RETURN_DOM, true);
+    });
+    it('gives colours to code that is not long, and guesses its language in a text that is not long', function () {
+        page.window.hljs = {
+            getLanguage: v => v === 'js',
+            highlight: () => ({value: 'by its name'}),
+            highlightAuto: () => ({value: 'guessed'}),
+        };
+        const props = {value: ''};
+        component.data.call(props);
+        for (const [length, expected] of [[100*1024, '<pre><code class="hljs">guessed</code></pre>'], [100*1024 + 1, '<pre><code>1 &lt; 2</code></pre>']]) {
+            props.value = 'x'.repeat(length);
+            assert.equal(options.highlight('1 < 2', 'js'), '<pre><code class="hljs language-js">by its name</code></pre>');
+            assert.equal(options.highlight('1 < 2', ''), expected);
+            assert.equal(options.highlight('1 < 2', 'klingon'), expected);
+        }
+        const code = '<'.repeat(100*1024);
+        assert.equal(options.highlight(code, 'js'), '<pre><code class="hljs language-js">by its name</code></pre>');
+        assert.equal(options.highlight(`${code}<`, 'js'), `<pre><code>${'&lt;'.repeat(100*1024 + 1)}</code></pre>`);
     });
     it('shows the bare text while there is nothing to clean it with', function () {
         assert.equal(safe_html({value: '<img src="files/a.png">', prefix: PREFIX}), '&lt;img src=&quot;files/a.png&quot;&gt;');

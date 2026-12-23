@@ -7,6 +7,19 @@ List endpoints respond with `{items, limit, offset, filters}`. `limit` and
 contains the normalized filters that were actually applied — not the raw
 query input.
 
+## Errors and limits
+
+What the server refuses, it tells why, as `{"error": "…"}` or as plain text:
+
+- `400`: a field is missing or wrong, a JSON or a form is broken, a name is longer
+  than 255 bytes, or a request has two files.
+- `404`: there is no such note, file, upload or job.
+- `409`: the path is taken, or one of its folders is a file.
+- `413`: the text of a note is longer than 1 MB, a file larger than 50 MB, or a chunk
+  larger than 25 MB.
+- `500`: the server could not do it. When it does not say why, its log does.
+- `507`: there is no room left on the disk of the server.
+
 ## Notes
 
 ```
@@ -16,6 +29,9 @@ POST /api/v1/notes {body}               Create a note
 PATCH /api/v1/notes/:note_uid {body}    Replace the note body
 DELETE /api/v1/notes/:note_uid          Move a note to trash
 ```
+
+`body` is the text, of up to 1 MB: the list shows its notes whole, each time it is
+opened. A longer text is attached as a file.
 
 A note is a folder, named by its uid, the second it was made in, or by the uid and
 a name: `20260718_120000-garden`. `:note_uid`, here and in the other routes, is the
@@ -39,6 +55,11 @@ DELETE /api/v1/notes/:note_uid/files/*             Move a file to trash
 ```
 
 A request takes one file, of up to 50 MB, and five minutes: then the server cuts it.
+
+`POST` stores the file under the name it was sent with, folders included. A backslash
+becomes `_`, and a name longer than 240 bytes is cut, its extension kept. When the name
+is taken, the file gets a number: `photo_2.jpg`. With `?overwrite=1` it takes the place
+of the other one, but only below `apps/`.
 
 ## Chunked uploads
 

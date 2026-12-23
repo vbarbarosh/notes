@@ -77,6 +77,65 @@ describe('notes on the disk', function () {
         assert.equal((await app.send_json('PATCH', '/api/v1/notes/not%20a%20note', {body: 'typed'})).status, 404);
     });
 
+    it('takes a text of 1 MB, and says why it takes no longer one', async function () {
+        const url = `/api/v1/notes/${NOTE_UID}`;
+        const longest = 'a'.repeat(1024*1024);
+        assert.equal((await app.send_json('PATCH', url, {body: `  ${longest}\n\n`})).status, 204);
+        assert.equal(await read_text(notes_root, NOTE_UID), `${longest}\n`);
+
+        const too_long = 'ж'.repeat(512*1024 + 1);
+        for (const [method, address] of [['PATCH', url], ['POST', '/api/v1/notes']]) {
+            const response = await app.send_json(method, address, {body: too_long});
+            assert.deepEqual([response.status, await response.json()], [413, {error: 'The text is longer than 1 MB: attach it as a file'}]);
+        }
+        assert.equal(await read_text(notes_root, NOTE_UID), `${longest}\n`);
+        assert.deepEqual(await fs.readdir(notes_root), [NOTE_UID]);
+    });
+
+    it('takes a text for a text only, and says how to send one', async function () {
+        for (const [method, address] of [['PATCH', `/api/v1/notes/${NOTE_UID}`], ['POST', '/api/v1/notes']]) {
+            for (const body of [undefined, {}, [], {body: null}, {body: 5}, {body: {text: 'typed'}}, {body: ['typed']}]) {
+                const response = await app.send_json(method, address, body);
+                assert.deepEqual([response.status, await response.json()], [400, {error: 'The text is missing: send it as JSON, {"body": "…"}'}]);
+            }
+            const response = await fetch(`${app.base_url}${address}`, {method, body: 'typed'}); // as plain text
+            assert.deepEqual([response.status, await response.json()], [400, {error: 'The text is missing: send it as JSON, {"body": "…"}'}]);
+        }
+        assert.equal(await read_text(notes_root, NOTE_UID), 'Test note\n');
+        assert.deepEqual(await fs.readdir(notes_root), [NOTE_UID]);
+    });
+
+    // What is kept for a file has a longer name than the file: `<name>.json`.
+    it('changes, moves and deletes a file with the longest name a disk takes', async function () {
+        await fs.mkdir(path.join(app.user_dir, 'notes.meta', NOTE_UID, 'files'), {recursive: true});
+        const files_root = path.join(notes_root, NOTE_UID, 'files');
+        const [name, moved] = ['a', 'b'].map(v => `${v.repeat(251)}.txt`);
+        const url = `/api/v1/notes/${NOTE_UID}/files`;
+        assert.equal((await app.send_file('PUT', `${url}/${name}`, 'file', 'a.txt', 'first')).status, 201);
+        assert.equal((await app.send_file('PUT', `${url}/${name}`, 'file', 'a.txt', 'second')).status, 200);
+        assert.equal((await app.send_json('PATCH', `${url}/${name}`, {path: moved})).status, 200);
+        assert.equal(await fs.readFile(path.join(files_root, moved), 'utf8'), 'second');
+        assert.equal((await app.send_json('DELETE', `${url}/${moved}`)).status, 200);
+        assert.deepEqual(await fs.readdir(files_root), []);
+
+        const response = await app.send_file('PUT', `${url}/${name}t`, 'file', 'a.txt', 'third');
+        assert.deepEqual([response.status, await response.json()], [400, {error: 'The name is too long: 255 bytes at most'}]);
+        assert.deepEqual(await app.read_temp_uploads(), []);
+    });
+
+    it('says that a file to delete or to move is not there, wherever it would have been', async function () {
+        const files_root = path.join(notes_root, NOTE_UID, 'files');
+        await fs.mkdir(files_root);
+        await fs.writeFile(path.join(files_root, 'a.txt'), 'x');
+        for (const [method, body] of [['DELETE'], ['PATCH', {path: 'c.txt'}]]) {
+            for (const name of ['b.txt', 'a.txt/b.txt', 'b'.repeat(300)]) {
+                const response = await app.send_json(method, `/api/v1/notes/${NOTE_UID}/files/${name}`, body);
+                assert.deepEqual([response.status, await response.text()], [404, 'File Not Found'], `${method} ${name}`);
+            }
+        }
+        assert.deepEqual(await fs.readdir(files_root), ['a.txt']);
+    });
+
     it('stores a file with a backslash in its name, and lists it', async function () {
         const response = await app.send_file('POST', `/api/v1/notes/${NOTE_UID}/files`, 'file', 'folder\\file.txt', 'x');
         assert.equal(response.status, 200);
@@ -90,16 +149,16 @@ describe('notes on the disk', function () {
         await fs.mkdir(path.join(files_root, 'docs'), {recursive: true});
         await fs.writeFile(path.join(files_root, 'a.txt'), 'first');
         const requests = [
-            ['POST', '20260719_120000/files'],
-            ['PUT', '20260719_120000/files/a.txt'],
-            ['POST', `${NOTE_UID}/files?overwrite=1`],
-            ['PUT', `${NOTE_UID}/files/a.txt?overwrite=0`],
-            ['PUT', `${NOTE_UID}/files/a.txt/b.txt`],
-            ['PUT', `${NOTE_UID}/files/docs`],
+            ['POST', '20260719_120000/files', 404],
+            ['PUT', '20260719_120000/files/a.txt', 404],
+            ['POST', `${NOTE_UID}/files?overwrite=1`, 400],
+            ['PUT', `${NOTE_UID}/files/a.txt?overwrite=0`, 409],
+            ['PUT', `${NOTE_UID}/files/a.txt/b.txt`, 409],
+            ['PUT', `${NOTE_UID}/files/docs`, 409],
         ];
-        for (const [method, url] of requests) {
+        for (const [method, url, status] of requests) {
             const response = await app.send_file(method, `/api/v1/notes/${url}`, 'file', 'a.txt', 'second');
-            assert.equal(response.ok, false, `${method} ${url}`);
+            assert.equal(response.status, status, `${method} ${url}`);
         }
         assert.deepEqual(await app.read_temp_uploads(), []);
         assert.deepEqual(await fs.readdir(notes_root), [NOTE_UID]);

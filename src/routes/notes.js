@@ -29,6 +29,10 @@ const note_file_item = require('../helpers/note_file_item');
 const resolve_note = require('../helpers/resolve_note');
 const resolve_note_root_name = require('../helpers/resolve_note_root_name');
 
+// The list shows its notes whole, each time it is opened: 1 MB of text takes a second there, or
+// three when it is one table, and four times as long on a phone.
+const NOTE_TEXT_MAX_MB = 1;
+
 const routes = [
     {req: 'GET /api/v1/notes', fn: notes_list},
     {req: 'GET /api/v1/notes/:note_uid/files', fn: notes_files_list},
@@ -170,8 +174,8 @@ async function notes_file_fetch(req, res)
 // POST /api/v1/notes
 async function notes_create(req, res)
 {
+    const body = note_text_from_body(req.body);
     const name = req.body.name;
-    const body = `${req.body.body.toString().trim()}\n`;
 
     const uid = await create_note_dir(req.user_dir, body);
     await cache_api_notes_invalidate(req);
@@ -350,7 +354,7 @@ async function notes_file_move(req, res)
 async function notes_update(req, res)
 {
     const note_uid = await resolve_note_root_name(req.user_dir, req.params.note_uid);
-    const body = `${req.body.body.toString().trim()}\n`;
+    const body = note_text_from_body(req.body);
 
     const d = `${req.user_dir}/notes/${note_uid}`;
 
@@ -387,7 +391,7 @@ async function notes_remove_file(req, res)
     const trash_root = `${req.user_dir}/trash-bin`;
 
     if (!await file_exists(source.file_path)) {
-        res.status(404, 'File Not Found').send();
+        res.status(404).send('File Not Found');
         return;
     }
 
@@ -396,6 +400,19 @@ async function notes_remove_file(req, res)
     await file_meta_cache.remove_file_meta_cache(meta_root, `${source.note_uid}/files/${source.path}`, `${req.user_dir}/thumbnails`);
     await cache_api_notes_invalidate(req, source.note_uid);
     res.send();
+}
+
+// The text of a note as it is stored, from the body of a request.
+function note_text_from_body(body)
+{
+    if (typeof body?.body !== 'string') {
+        throw new UserFriendlyError('The text is missing: send it as JSON, {"body": "…"}');
+    }
+    const text = body.body.trim();
+    if (Buffer.byteLength(text) > NOTE_TEXT_MAX_MB*1024*1024) {
+        throw Object.assign(new UserFriendlyError(`The text is longer than ${NOTE_TEXT_MAX_MB} MB: attach it as a file`), {status: 413});
+    }
+    return `${text}\n`;
 }
 
 async function resolve_note_file_target(req)
@@ -429,7 +446,8 @@ async function file_exists(path)
         return (await fs_lstat(path)).isFile();
     }
     catch (error) {
-        if (error.code === 'ENOENT') {
+        // Nor can there be one below a file, or with a name longer than a disk takes.
+        if (['ENAMETOOLONG', 'ENOENT', 'ENOTDIR'].includes(error.code)) {
             return false;
         }
         throw error;

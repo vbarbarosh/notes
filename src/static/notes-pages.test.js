@@ -46,6 +46,7 @@ describe('the list of notes', function () {
         assert.deepEqual(page.failures(), ['Not saved: “third”']);
         assert.equal(page.app.editing_notes.get(A).body, 'third');
     });
+    it('leaves a text that is too long in its editor, and shows and sends nothing of it', () => check_too_long(make_list({[A]: 'first'}), 'Not saved: \u201clong\u201d'));
     it('shows what was stored when the last of two texts was not', async function () {
         const page = await make_list({[A]: 'first'});
         page.save(A, 'second');
@@ -460,6 +461,7 @@ describe('the page of a note', function () {
         assert.deepEqual(page.failures(), ['The note was not saved']);
         assert.equal(page.app.editing_notes.get(A).body, 'third');
     });
+    it('leaves a text that is too long in its editor, and shows and sends nothing of it', () => check_too_long(make_note_page('first'), 'The note was not saved'));
     it('shows a saved text at once, and no older one after it', async function () {
         const page = await make_note_page('first');
         page.app.refresh();
@@ -596,6 +598,25 @@ describe('the corner of the notes pages', function () {
     }
 });
 
+async function check_too_long(promise, title)
+{
+    const page = await promise;
+    page.type(A, `long\n${'a'.repeat(1024*1024)}`);
+    const editor = page.app.editing_notes.get(A);
+    page.app.save_note_edit(page.note(A));
+    assert.equal(page.app.editing_notes.get(A), editor); // not one made anew, which has no caret
+    await pause();
+    assert.deepEqual([page.sent(), page.shown(), page.failures()], [[], {[A]: 'first'}, [title]]);
+    assert.equal(page.app.editing_notes.get(A), editor);
+
+    // Made shorter, it is saved, and the message goes.
+    editor.body = 'long';
+    page.app.save_note_edit(page.note(A));
+    await pause();
+    await page.answer(`PATCH ${A} long`);
+    assert.deepEqual([page.shown(), page.failures(), page.app.editing_notes.size], [{[A]: 'long'}, [], 0]);
+}
+
 async function check_jobs(promise)
 {
     const page = await promise;
@@ -699,7 +720,7 @@ function make_page(name, stored = {})
         sessionStorage: {getItem: v => stored[v] ?? null, setItem: () => {}},
         window: {addEventListener: () => {}, location: {pathname: `/r/${A}/`}, scrollTo: () => {}},
     });
-    for (const v of ['utils', 'typed-texts', 'apis', 'in-turn', 'hearts']) {
+    for (const v of ['utils', 'typed-texts', 'apis', 'in-turn', 'hearts', 'check-note-text']) {
         vm.runInContext(fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8'), page);
     }
     page.scroll_anchor_hold = function () {};

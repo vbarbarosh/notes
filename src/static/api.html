@@ -434,6 +434,7 @@
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
 <script src="/js/api-jobs-events.js"></script>
+<script src="/js/server-message.js"></script>
 </head>
 <body>
 <div class="app">
@@ -1439,7 +1440,7 @@ async function api_request(method, url, options = {})
   });
   select_activity(activity);
   if (!response.ok) {
-    throw new Error(response_text || activity.status);
+    throw new Error(server_message(response_text) || activity.status);
   }
   return {activity, blob, data, response};
 }

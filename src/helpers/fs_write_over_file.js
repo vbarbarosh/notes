@@ -1,3 +1,4 @@
+const UserFriendlyError = require('@vbarbarosh/node-helpers/src/errors/UserFriendlyError');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
 const fs_path_dirname = require('@vbarbarosh/node-helpers/src/fs_path_dirname');
 const fs_path_safe_relative = require('./fs_path_safe_relative');
@@ -20,7 +21,7 @@ async function fs_write_over_file_buf(root, relative, buffer)
     const path = fs_path_safe_relative(root, file_path);
 
     if (!path.startsWith('apps/')) {
-        throw new Error('overwrite=1 is only allowed for files under apps/');
+        throw new UserFriendlyError('overwrite=1 is only allowed for files under apps/');
     }
 
     await fs_mkdirp(fs_path_dirname(file_path));
@@ -44,7 +45,7 @@ async function fs_write_over_file_disk(root, relative, uploaded_file)
     const path = fs_path_safe_relative(root, file_path);
 
     if (!path.startsWith('apps/')) {
-        throw new Error('overwrite=1 is only allowed for files under apps/');
+        throw new UserFriendlyError('overwrite=1 is only allowed for files under apps/');
     }
 
     await fs_mkdirp(fs_path_dirname(file_path));

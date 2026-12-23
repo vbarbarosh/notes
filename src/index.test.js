@@ -15,6 +15,7 @@ describe('server', function () {
     let proc;
     let closed;
     let base_url;
+    let stderr = '';
 
     before(async function () {
         root = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-server-'));
@@ -33,8 +34,9 @@ describe('server', function () {
         proc = child_process.spawn(process.execPath, ['src/index.js'], {
             cwd: root,
             env: {...process.env, PORT: '0', LISTEN: '127.0.0.1'},
-            stdio: ['ignore', 'pipe', 'ignore'],
+            stdio: ['ignore', 'pipe', 'pipe'],
         });
+        proc.stderr.on('data', v => stderr += v);
         closed = new Promise(v => proc.once('close', v));
         base_url = await new Promise(function (resolve, reject) {
             let stdout = '';
@@ -127,6 +129,66 @@ describe('server', function () {
         assert.equal(response.status, 400);
         assert.match(response.headers.get('content-type'), /^text\/plain;/);
         assert.equal(await response.text(), 'Several notes have the uid 20260721_120000: 20260721_120000-garden, 20260721_120000-house');
+    });
+
+    it('takes the longest text of a note, whichever way it is written', async function () {
+        const text = 'a'.repeat(1024*1024);
+        const response = await fetch(`${base_url}/api/v1/notes`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: `{"body": "${text.replaceAll('a', '\\u0061')}"}`, // six bytes for each letter
+        });
+        assert.equal(response.status, 201);
+        const {uid} = await response.json();
+        assert.equal(await read_ok(`/r/${uid}/README.md`), `${text}\n`);
+    });
+
+    it('gives the reason when it refuses', async function () {
+        const files_root = path.join(root, 'data', 'notes', NOTE_UID, 'files');
+        await fs.writeFile(path.join(files_root, 'a.txt'), 'four');
+        const text = {method: 'PATCH', headers: {'Content-Type': 'application/json'}};
+        const items = [
+            [`/api/v1/notes/${NOTE_UID}`, {...text, body: `{"body": "${'a'.repeat(8*1024*1024)}"}`}, 413, 'The text is too long: attach it as a file'],
+            [`/api/v1/notes/${NOTE_UID}`, {...text, body: `{"body": "${'a'.repeat(1024*1024 + 1)}"}`}, 413, 'The text is longer than 1 MB: attach it as a file'],
+            [`/api/v1/notes/${NOTE_UID}`, {...text, body: '{"body": '}, 400, 'Unexpected end of JSON input'],
+            [`/r/${NOTE_UID}/files/a.txt`, {headers: {Range: 'bytes=9-'}}, 416, 'Range Not Satisfiable'],
+            ['/api/v1/notes', {headers: {'X-Auth-User': 'a.b'}}, 400, 'A user name has only letters, digits, "_" and "-": X-Auth-User is "a.b"'],
+        ];
+        for (const [url, options, status, error] of items) {
+            const response = await fetch(`${base_url}${url}`, options);
+            assert.deepEqual([response.status, await response.json()], [status, {error}], url);
+        }
+        const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/a.txt`, {headers: {Range: 'bytes=9-'}});
+        assert.equal(headers.get('content-range'), 'bytes */4');
+    });
+
+    it('does not offer to download a file that is not there', async function () {
+        for (const name of ['none.html', 'none.svg', 'none.txt', 'a.txt/none.svg', `${'a'.repeat(300)}.svg`]) {
+            const response = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
+            assert.deepStrictEqual([response.status, response.headers.get('content-disposition')], [404, null], name);
+            assert.match(response.headers.get('content-type'), /^text\/plain;/, name);
+        }
+    });
+
+    it('says nothing on its screen of a reader who leaves in the middle of a film', async function () {
+        const stderr_before = stderr;
+        const url = `/r/${NOTE_UID}/files/film.mp4`;
+        await fs.writeFile(path.join(root, 'data', url.replace('/r/', '/notes/')), Buffer.alloc(16*1024*1024));
+        const {body} = await fetch(`${base_url}${url}`);
+        const reader = body.getReader();
+        await reader.read();
+        await reader.cancel();
+
+        const [log_name] = await fs.readdir(path.join(root, 'data', 'logs'));
+        let log = '';
+        for (let i = 0; i < 100 && !/\[res_close\]/.test(log); ++i) {
+            await pause(10);
+            const lines = await fs.readFile(path.join(root, 'data', 'logs', log_name), 'utf8');
+            log = lines.slice(lines.indexOf(url));
+        }
+        assert.match(log, /\[res_close\] 200/);
+        assert.doesNotMatch(log, /\[error_handler\]/);
+        assert.equal(stderr, stderr_before);
     });
 
     it('goes on when its log can not be written', async function () {

@@ -44,7 +44,7 @@ describe('typed texts', function () {
         const tab = browser.open_tab({'notes.new_body': '"half a note"'});
         await tab.keep();
         browser.end();
-        assert.deepEqual(await browser.open_tab().left(), [[null, 'half a note']]);
+        assert.deepStrictEqual(await browser.open_tab().left(), [[null, 'half a note']]);
     });
     it('are found by another page when their tab is not there any more', async function () {
         const closed = browser.open_tab();
@@ -55,7 +55,7 @@ describe('typed texts', function () {
         await page.type('on this very page', {});
         closed.close();
         page.close();
-        assert.deepEqual(await browser.open_tab(page.stored()).left(), [[null, 'half a note'], [A, 'note A and more'], [B, 'note B and more']]);
+        assert.deepStrictEqual(await browser.open_tab(page.stored()).left(), [[null, 'half a note'], [A, 'note A and more'], [B, 'note B and more']]);
     });
     it('are not offered when their tab opens at the same time', async function () {
         const tab = browser.open_tab();
@@ -85,7 +85,7 @@ describe('typed texts', function () {
         browser.is_broken = false;
         await back.type('typed since', {});
         browser.end();
-        assert.deepEqual((await browser.open_tab().left()).sort(), [[null, 'half a note'], [null, 'typed since']]);
+        assert.deepStrictEqual((await browser.open_tab().left()).sort(), [[null, 'half a note'], [null, 'typed since']]);
     });
     it('are given to one page only', async function () {
         const tab = browser.open_tab();
@@ -109,7 +109,7 @@ describe('typed texts', function () {
         const copy = browser.open_tab(tab.stored(), tab.state());
         await copy.type('half a note, changed in the copy', {});
         browser.end();
-        assert.deepEqual(await browser.open_tab().left(), [[null, 'half a note'], [null, 'half a note, changed in the copy']]);
+        assert.deepStrictEqual(await browser.open_tab().left(), [[null, 'half a note'], [null, 'half a note, changed in the copy']]);
     });
     it('of one user are not shown to another', async function () {
         const tab = browser.open_tab({}, null, 'alice');
@@ -121,8 +121,8 @@ describe('typed texts', function () {
         assert.deepEqual(await same_tab.left(), []);
         await same_tab.type('of Bob', {});
         same_tab.close();
-        assert.deepEqual(await browser.open_tab({}, tab.state(), 'bob').left(), [[null, 'of Bob']]);
-        assert.deepEqual(await browser.open_tab({}, null, 'alice').left(), [[null, 'of Alice'], [A, 'of Alice too']]);
+        assert.deepStrictEqual(await browser.open_tab({}, tab.state(), 'bob').left(), [[null, 'of Bob']]);
+        assert.deepStrictEqual(await browser.open_tab({}, null, 'alice').left(), [[null, 'of Alice'], [A, 'of Alice too']]);
     });
     it('leave an empty record for a month', async function () {
         add('old', 31, '');
@@ -251,7 +251,8 @@ function make_browser(records = new Map())
                 }
             },
             keep: () => scope.typed_keep(),
-            left: async () => (await scope.typed_find_left()).map(v => [v.note_uid, v.body]),
+            // A list of this realm, to be compared strictly: for the loose deepEqual of node 26 anything equals a null in a list.
+            left: async () => Array.from(await scope.typed_find_left(), v => [v.note_uid, v.body]),
             state: () => scope.history.state,
             stored: () => ({...kept}),
             texts: () => [scope.load_typed('notes.new_body', ''), Object.fromEntries(Array.from(scope.load_editing_notes(), v => [v[0], v[1].body]))],

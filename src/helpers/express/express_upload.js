@@ -25,11 +25,8 @@ function express_upload({field, max_mb}, fn)
             preservePath: true,
         }).single(field));
         try {
-            await receive_file(req, res);
+            await receive_file(req, res).catch(e => Promise.reject(refusal_from_multer_error(e, {field, max_mb})));
             await fn(req, res);
-        }
-        catch (error) {
-            throw refusal_from_multer_error(error, {field, max_mb});
         }
         finally {
             await fs_rmf(`${temp_dir}/${temp_name}`).catch(ignore);
@@ -40,13 +37,14 @@ function express_upload({field, max_mb}, fn)
 // With the reason, for whoever sent the request.
 function refusal_from_multer_error(error, {field, max_mb})
 {
-    if (error.code === 'LIMIT_FILE_SIZE') {
-        return new UserFriendlyError(`The file is larger than ${max_mb} MB`);
-    }
-    if (error.code === 'LIMIT_UNEXPECTED_FILE') {
+    switch (error.code) {
+    case 'LIMIT_FILE_SIZE':
+        return Object.assign(new UserFriendlyError(`The file is larger than ${max_mb} MB`), {status: 413});
+    case 'LIMIT_UNEXPECTED_FILE':
         return new UserFriendlyError((error.field === field) ? 'A request takes one file' : `Send the file in the field "${field}"`);
     }
-    return error;
+    // One of the disk says nothing about the request. The others do: a form cut short, one without a boundary.
+    return error.syscall ? error : new UserFriendlyError(error.message);
 }
 
 module.exports = express_upload;

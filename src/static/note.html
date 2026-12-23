@@ -32,6 +32,8 @@
 <script src="/js/apis.js"></script>
 <script src="/js/api-jobs-events.js"></script>
 <script src="/js/in-turn.js"></script>
+<script src="/js/server-message.js"></script>
+<script src="/js/check-note-text.js"></script>
 <script>
 const NOTE_UID = decodeURIComponent(window.location.pathname.split('/')[2] || '');
 
@@ -272,6 +274,7 @@ const app = Vue.createApp({
             this.save_started_at = started_at;
             failures_remove(key);
             try {
+                check_note_text(body);
                 await api_notes_update({note_uid: uid, body});
             }
             catch (error) {

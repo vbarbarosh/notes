@@ -16,6 +16,7 @@ describe('notes-new', function () {
         emitted = [];
         requests = [];
         page = vm.createContext({
+            Blob,
             NEW_BODY_STORAGE_KEY: 'notes.new_body',
             Vue: {reactive: v => v},
             api_notes_create: v => ask(`make ${JSON.stringify(v.body)}`),
@@ -32,6 +33,8 @@ describe('notes-new', function () {
             new_note_uids: new Map(),
         });
         vm.runInContext(fs.readFileSync(`${__dirname}/../utils.js`, 'utf8'), page);
+        vm.runInContext(fs.readFileSync(`${__dirname}/../server-message.js`, 'utf8'), page);
+        vm.runInContext(fs.readFileSync(`${__dirname}/../check-note-text.js`, 'utf8'), page);
         page.css = function () {};
         vm.runInContext(fs.readFileSync(`${__dirname}/notes-new.js`, 'utf8'), page);
     });
@@ -94,6 +97,28 @@ describe('notes-new', function () {
         assert.equal(last('create-start').uid, uid);
         await answer('make ""', {uid: B}, 1);
         assert.equal(await page.new_note_uids.get(uid), B);
+    });
+    it('tells why the server refused, in its words when it has some', async function () {
+        const items = [
+            [{error: 'The text is longer than 1 MB: attach it as a file'}, 'The text is longer than 1 MB: attach it as a file'],
+            ['Page not found', 'Page not found'],
+            ['<html>Too large</html>', '413'],
+            [undefined, '413'],
+        ];
+        for (const [data, expected] of items) {
+            send('brand new');
+            await fail('make "brand new"', 413, data);
+            await composer.restore(last('create-fail'));
+            assert.equal(composer.notice.text, `The note was not saved: the server refused (${expected}). It is back in the field.`);
+        }
+    });
+    it('leaves a text that is too long in the field, and shows and sends nothing of it', async function () {
+        const text = 'a'.repeat(1024*1024 + 1);
+        send(text);
+        await pause();
+        assert.deepEqual([waiting(), emitted], [[], []]);
+        assert.equal(composer.new_body, text);
+        assert.equal(composer.notice.text, 'The note was not saved. The text is longer than 1 MB: attach it as a file.');
     });
     it('gives the files to a new note when theirs was deleted', async function () {
         choose('one.txt');
@@ -163,9 +188,9 @@ describe('notes-new', function () {
         await pause();
     }
 
-    async function fail(what, status) {
+    async function fail(what, status, data) {
         await pause();
-        take(what).reject(Object.assign(new Error('refused'), {response: {status}}));
+        take(what).reject(Object.assign(new Error('refused'), {response: {status, data}}));
         await pause();
     }
 

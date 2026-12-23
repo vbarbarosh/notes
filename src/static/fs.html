@@ -16,6 +16,7 @@
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
 <script src="/js/format-save-error.js"></script>
+<script src="/js/server-message.js"></script>
 <script src="/js/decode-text.js"></script>
 <script src="/js/keep-line-ends.js"></script>
 
@@ -383,10 +384,15 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   function noteReadUrl(path){ return '/r/' + NOTE + '/files/' + encodePath(path); }
   function noteHasKeys(o){ for(var k in o) return true; return false; }
   function noteError(e){ if(!noteErrShown){ noteErrShown = true; showToast('Could not save to note: ' + format_save_error(e, NOTE_SETTINGS_PATH), true); } }
-  function noteAssertOk(response) {
+  async function noteAssertOk(response) {
     if (!response.ok) {
-      throw Object.assign(new Error(`HTTP ${response.status}`), {status: response.status});
+      const reason = server_message(await response.text());
+      throw Object.assign(new Error(`HTTP ${response.status} ${reason}`), {status: response.status, reason});
     }
+  }
+  // For the end of a message: what the server says itself.
+  function noteReason(error) {
+    return error.reason ? `: ${error.reason}` : '';
   }
   function noteDiff(){
     var out = {}, k;
@@ -405,7 +411,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     var fd = new FormData();
     fd.append('file', new Blob([JSON.stringify(diff, null, 4)], {type:'application/json'}), 'settings.json');
     app_fetch(noteFileUrl(NOTE_SETTINGS_PATH), {method:'PUT', body:fd, signal:AbortSignal.timeout(NOTE_ANSWER_MS)})
-      .then(function(r){ noteAssertOk(r); noteSettingsExists = true; noteErrShown = false; })
+      .then(async function(r){ await noteAssertOk(r); noteSettingsExists = true; noteErrShown = false; })
       .catch(noteError)
       .then(function(){ noteSettingsBusy = false; if(noteSettingsQueued){ noteSettingsQueued = false; notePushSettings(); } });
   }
@@ -428,7 +434,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     });
     out.push(...puts);
     var sysf = fileById(NOTE_SYS_ID);
-    if(sysf && !sysf._pending && !sysf._error && noteBodyLast!==null && sysf.content!==noteBodyLast) out.push({op:'body', f:sysf});
+    if(sysf && !sysf._pending && !sysf._error && noteBodyLast!==null && sysf.content!==noteBodyLast) out.push({op:'body', f:sysf, path:'README.md'});
     return out;
   }
   // The index takes what was sent, not what the file holds when the answer comes: what was typed
@@ -461,7 +467,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       return;
     }
     if (response.status !== 404 || o.op !== 'del') {
-      noteAssertOk(response);
+      await noteAssertOk(response);
     }
     switch (o.op) {
     case 'del':
@@ -496,7 +502,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       return;
     }
     if (!is_there) {
-      noteAssertOk(response);
+      await noteAssertOk(response);
     }
     noteIndex[f.id] = sent;
     noteSyncQueued = noteSyncQueued || !!before;
@@ -510,7 +516,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     }
     const content = o.f.content;
     const response = await app_fetch(`/api/v1/notes/${NOTE}/files`, {...options, method: 'POST', body: noteForm(o.f, content, o.path)});
-    noteAssertOk(response);
+    await noteAssertOk(response);
     const {path} = await response.json();
     noteIndex[o.f.id] = {path, content};
   }
@@ -549,7 +555,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     const path = `${base}_${uid()}${ext}`;
     const response = await noteRename(holder.path, path, options);
     if (response.status !== 404) {
-      noteAssertOk(response);
+      await noteAssertOk(response);
     }
     holder.path = path;
   }
@@ -715,15 +721,15 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
   // is typed into a text that was not read would replace it.
   async function noteFetchBody() {
     const response = await app_fetch(`/api/v1/notes/${NOTE}`, {cache: 'no-store'});
-    noteAssertOk(response);
+    await noteAssertOk(response);
     const {body} = await response.json();
     return {content: body};
   }
   function noteFetchContent(f){
     var url = f._system ? ('/r/' + NOTE + '/' + encodePath(f._path)) : noteReadUrl(f._path);
-    app_fetch(url, {cache:'no-store'}).then(function(r){
+    app_fetch(url, {cache:'no-store'}).then(async function(r){
       if(f._system && r.status===404) return noteFetchBody();
-      if(!r.ok) throw new Error('HTTP ' + r.status);
+      await noteAssertOk(r);
       return r.blob().then(v => readFile(v, f.name));
     }).then(function(data){
       Object.assign(f, data);
@@ -736,7 +742,7 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       }
     }, function(error){
       delete f._pending;
-      f._error = error.is_signed_out ? error.message : 'Could not load this file from the note';
+      f._error = error.is_signed_out ? error.message : `Could not load this file from the note${noteReason(error)}`;
       if(S.activeId === f.id){ loadActiveIntoEditor(); updatePreview(); }
     });
   }
@@ -749,8 +755,8 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     return (v !== null) && (typeof v === typeof NOTE_DEFAULTS[k]);
   }
   function noteBoot(){
-    var listing = app_fetch('/api/v1/notes/' + NOTE + '/files', {cache:'no-store'}).then(function(r){
-      if(!r.ok) throw new Error('HTTP ' + r.status);
+    var listing = app_fetch('/api/v1/notes/' + NOTE + '/files', {cache:'no-store'}).then(async function(r){
+      await noteAssertOk(r);
       return r.json();
     });
     var settings = app_fetch(noteReadUrl(NOTE_SETTINGS_PATH), {cache:'no-store'}).then(function(r){
@@ -775,7 +781,8 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
       noteBlocked = true;
       initState({ files:[], folders:[], trash:[], search:'', activeId:null, title:'Sandbox', theme:'dark', sidebarW:248, editorPct:0.5, consoleOpen:false, sidebarHidden:false, jsonMode:'tree', viewState:{}, templates:{} });
       boot();
-      showToast(error.is_signed_out ? error.message : 'Could not load the note \u2014 check the ?note id', true);
+      const advice = (error.status === 404) ? ' \u2014 check the ?note id' : noteReason(error);
+      showToast(error.is_signed_out ? error.message : `Could not load the note${advice}`, true);
     });
   }
   var uid = function(){ return Math.random().toString(36).slice(2,9); };

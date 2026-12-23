@@ -314,6 +314,13 @@ app.component('notes-new', {
                 return;
             }
             const body = this.new_body;
+            try {
+                check_note_text(body);
+            }
+            catch (error) {
+                this.notify(`The note was not saved. ${error.message}.`);
+                return;
+            }
             const draft = this.draft;
             for (const attachment of draft.attachments) {
                 if (attachment.state === 'failed') {
@@ -749,8 +756,7 @@ async function notes_new_error_text(error)
     if (!error.response) {
         return 'the server did not answer';
     }
-    const reason = error.response.data?.error;
-    return reason ? `the server refused (${reason})` : `the server refused (${error.response.status})`;
+    return `the server refused (${server_message(error.response.data) || error.response.status})`;
 }
 
 function notes_new_can_record(kind)

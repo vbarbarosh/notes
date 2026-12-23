@@ -23,7 +23,7 @@ const script = [
     ['  function dataUrlBytes(', '  function humanSize('],
     ['  function fileBytes(', '  function textBytes('],
 ].map(v => html.slice(html.indexOf(v[0]), html.indexOf(v[1]))).join('\n');
-const shared = ['format-save-error', 'decode-text'].map(v => fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8')).join('\n');
+const shared = ['format-save-error', 'decode-text', 'server-message'].map(v => fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8')).join('\n');
 
 describe('fs.html, saving to a note', function () {
     beforeEach(() => mock.timers.enable({apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 22)}));
@@ -121,6 +121,44 @@ describe('fs.html, saving to a note', function () {
         assert.deepEqual(page.sent(), ['PUT b.txt B']);
         await page.answer(200);
         assert.equal(page.noteFailure, 'too big for the server (a.txt)');
+    });
+    it('tells the reason of the server, and of which file it is', async function () {
+        const page = make_page({'a.txt': ''});
+        page.type('a.txt', 'A');
+        await pass(800);
+        await page.answer(413, '{"error":"The file is larger than 50 MB"}');
+        assert.equal(page.noteFailure, 'The file is larger than 50 MB (a.txt)');
+
+        const text = page.noteFile('n___README', 'README.md', 'README.md', null);
+        delete text._pending;
+        page.S.files.push(Object.assign(text, {content: 'the text', _system: true}));
+        page.noteBodyLast = '';
+        await pass(5000);
+        assert.deepEqual(page.sent(), ['PUT a.txt A', 'PUT a.txt A']);
+        await page.answer(200);
+        await page.answer(413, '{"error":"The text is longer than 1 MB"}');
+        assert.equal(page.noteFailure, 'The text is longer than 1 MB (README.md)');
+    });
+    it('counts nothing as saved that the server has refused', async function () {
+        const refusal = [500, '{"error":"The server has no permission"}'];
+        const page = make_page({'a.txt': 'A', 'b.txt': 'B'});
+        page.add('new.txt', 'new');
+        await pass(800);
+        assert.deepEqual(page.sent(), ['PUT new.txt?overwrite=0 new']);
+        await page.answer(...refusal);
+        assert.equal(page.noteFailure, 'The server has no permission (new.txt)');
+
+        // The last save, of a page that is closed.
+        const last = page.noteSendLast({op: 'new', f: page.file('new.txt'), path: 'new.txt'}, {}).catch(e => e.reason);
+        await page.answer(...refusal);
+        assert.equal(await last, 'The server has no permission');
+
+        // A file that has to leave its name to another one.
+        const room = page.noteMakeRoom(page.noteIndex['b.txt'], {}).catch(e => e.reason);
+        await page.answer(...refusal);
+        assert.equal(await room, 'The server has no permission');
+        assert.equal(page.noteIndex['b.txt'].path, 'b.txt');
+        assert.deepEqual(page.noteOps().map(v => [v.op, v.path]), [['new', 'new.txt']]);
     });
     it('sends a file whole to its new name when the answer to the renaming was lost', async function () {
         const page = make_page({'a.txt': 'start'});
@@ -284,7 +322,9 @@ describe('fs.html, names', function () {
             [[404], [200, '{"body": "come meanwhile"}'], {content: 'come meanwhile'}],
             [[404], [404], {content: '', _error: error}],
             [[404], [null], {content: '', _error: error}],
+            [[404], [500, '{"error": "The server has no permission"}'], {content: '', _error: `${error}: The server has no permission`}],
             [[500], [], {content: '', _error: error}],
+            [[500, '{"error": "The server has no permission"}'], [], {content: '', _error: `${error}: The server has no permission`}],
         ];
         for (const [file_answer, note_answer, expected] of items) {
             const page = make_page({});
@@ -619,7 +659,7 @@ function make_page(texts, note = '20261222_101500')
                 reject(new DOMException('signal timed out', 'TimeoutError'));
             }
             else if (status) {
-                resolve({ok: status < 300, status, json: async () => JSON.parse(text), blob: async () => new Sent([new TextEncoder().encode(text)]), arrayBuffer: () => bytes_of(text)});
+                resolve({ok: status < 300, status, json: async () => JSON.parse(text), text: async () => text, blob: async () => new Sent([new TextEncoder().encode(text)]), arrayBuffer: () => bytes_of(text)});
             }
             else {
                 reject(new TypeError('Failed to fetch'));

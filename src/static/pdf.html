@@ -12,6 +12,7 @@
 <script src="/js/app-fetch.js"></script>
 <script src="/js/in-turn.js"></script>
 <script src="/js/pdf-bookmarks.js"></script>
+<script src="/js/server-message.js"></script>
 <style>
   :root {
     color-scheme: light;
@@ -3583,12 +3584,12 @@
     let note;
     try {
       const res = await app_fetch(apiBase, {cache: 'no-cache'});
-      if (!res.ok) throw new Error(`Note fetch failed: ${res.status}`);
+      if (!res.ok) throw await makeAnswerError('Note fetch failed', res);
       note = await res.json();
     } catch (err) {
       console.error('Could not load note:', err);
       emptyState.textContent = 'The note did not load.';
-      showPlaceholder(`Could not load note ${noteUid}`, err.is_signed_out ? err.message : 'Load the page again to retry');
+      showPlaceholder(`Could not load note ${noteUid}`, err.is_signed_out ? err.message : err.reason || 'Load the page again to retry');
       return;
     }
 
@@ -3700,7 +3701,7 @@
       return {bookmarks: [], view: null, isMissing: true};
     }
     if (!res.ok) {
-      throw new Error(`Bookmarks fetch failed: ${res.status}`);
+      throw await makeAnswerError('Bookmarks fetch failed', res);
     }
     const text = await res.text();
     if (!text.trim()) {
@@ -3733,7 +3734,7 @@
     catch (error) {
       console.warn('Could not fetch bookmarks for', file.source.path, error);
       unread.add(file);
-      showToast(error.is_signed_out ? 'Bookmarks not loaded: you are signed out. Sign in in another tab, then they load by themselves' : `The bookmarks of ${file.name} did not load, trying again`, {stay: true});
+      showToast(error.is_signed_out ? 'Bookmarks not loaded: you are signed out. Sign in in another tab, then they load by themselves' : `The bookmarks of ${file.name} did not load${formatReason(error)}, trying again`, {stay: true});
       setTimeout(loadBookmarks, SAVE_RETRY_MS, file);
     }
   }
@@ -3781,7 +3782,7 @@
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     });
     if (!res.ok) {
-      throw new Error(`Damaged bookmarks file could not be put aside: ${res.status}`);
+      throw await makeAnswerError('Damaged bookmarks file could not be put aside', res);
     }
     showToast(`The damaged bookmarks of ${file.name} are kept in ${path}`, {stay: true});
   }
@@ -3879,8 +3880,19 @@
     form.append('file', blob, 'bookmarks.json');
     const res = await app_fetch(bookmarksUrlFor(file), {method: 'PUT', body: form, ...options});
     if (!res.ok) {
-      throw new Error(`Bookmark save failed: ${res.status}`);
+      throw await makeAnswerError('Bookmark save failed', res);
     }
+  }
+
+  async function makeAnswerError(title, res)
+  {
+    return Object.assign(new Error(`${title}: ${res.status}`), {reason: server_message(await res.text())});
+  }
+
+  // For the middle of a message: the reason of the server, when it gave one.
+  function formatReason(error)
+  {
+    return error.reason ? ` (${error.reason})` : '';
   }
 
   // Adds what changed here to what the note holds now.
@@ -3965,7 +3977,7 @@
     catch (error) {
       console.warn('Bookmark save error:', error);
       unsaved.add(file);
-      showToast(error.is_signed_out ? 'Not saved: you are signed out. Sign in in another tab, then it is saved by itself' : 'Not saved, trying again', {stay: true});
+      showToast(error.is_signed_out ? 'Not saved: you are signed out. Sign in in another tab, then it is saved by itself' : `Not saved${formatReason(error)}, trying again`, {stay: true});
     }
     saving.delete(file);
     if (unsaved.has(file)) {

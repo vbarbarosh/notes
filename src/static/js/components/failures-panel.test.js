@@ -2,7 +2,7 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 
-// failures-panel.js is a classic script: its functions become properties of the context.
+// failures-panel.js is a classic script, as is what it uses: their functions become properties of the context.
 let panel;
 const page = vm.createContext({
     Vue: {reactive: v => v},
@@ -10,7 +10,9 @@ const page = vm.createContext({
     console: {error: function () {}},
     css: function () {},
 });
-vm.runInContext(fs.readFileSync(`${__dirname}/failures-panel.js`, 'utf8'), page);
+for (const v of ['../server-message.js', 'failures-panel.js']) {
+    vm.runInContext(fs.readFileSync(`${__dirname}/${v}`, 'utf8'), page);
+}
 const shown = vm.runInContext('failures_list', page);
 
 describe('failures-panel', function () {

@@ -59,6 +59,12 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - `docker compose up` takes the released image; `docker compose up --build` makes
   one of your copy of the source.
 
+- The API answers with the status that fits, such as 413 for a text that is too long
+  and 409 for a file in the place of a folder: see "Errors and limits" in
+  [the API](docs/README.md). Nearly every refusal was a 400.
+- The text of a note sent to the API has to be a string. An object was stored as
+  `[object Object]`.
+
 ### Fixed
 
 - Of several files with one name uploaded at once, such as pasted pictures, all
@@ -235,6 +241,21 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   it could not be read. Firefox waited for five minutes first.
 - A script that sends two files in one request is refused, with the reason. It was
   told that all went well, and one of them was not stored.
+
+- A note takes a text of up to 1 MB, as much as a thick book. Above 100 KB it was
+  refused with "An error occurred". In a note that long, code has colours only where
+  its language is named, and none in a piece of over 100 KB: they would hold the page
+  up for half a minute.
+- A text that is too long is refused at once, and stays where you typed it. The page
+  drew it as a note first, and hardly moved for that: some 20 seconds with 20 MB.
+- When the server refuses something it says why, and every page shows it: a text or
+  a name that is too long, a folder it may not write to, a file in the place of
+  a folder. The pages said "An error occurred", a number, or nothing.
+- A file with a very long name, such as 130 Cyrillic letters, is stored: the name is
+  cut, and its extension stays. One with a name of over 250 bytes, in a note with
+  a picture, is no longer said to have failed when it was changed, moved or deleted.
+- The server no longer prints an error each time somebody leaves in the middle of
+  a film.
 
 ### Dependencies
 

@@ -5,7 +5,7 @@ const vm = require('vm');
 // The page's own script runs here whole, over a server in memory and as much of a browser as it asks for.
 const html = fs.readFileSync(`${__dirname}/demo-browser.html`, 'utf8');
 const script = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
-const shared = ['app-fetch', 'decode-text', 'in-turn', 'keep-line-ends'].map(v => fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8')).join('\n');
+const shared = ['app-fetch', 'decode-text', 'in-turn', 'keep-line-ends', 'server-message'].map(v => fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8')).join('\n');
 
 describe('demo-browser.html', function () {
     const changes = [
@@ -478,7 +478,7 @@ async function make_page(disk, search = '?note=A')
         const [upload_id, action, chunk_index] = path.split('/');
         const upload = page.uploads.get(upload_id);
         if (`${action}/${chunk_index}` === page.failing_path) {
-            return new Response('No space left', {status: 507});
+            return Response.json({error: 'No space left'}, {status: 507});
         }
         if (upload_id === 'start') {
             page.uploads.set('u1', {filename: JSON.parse(body).filename, sizes: []});
@@ -518,7 +518,7 @@ async function make_page(disk, search = '?note=A')
             const file = body.get('file');
             path ||= file.name;
             if (path === page.failing_path) {
-                return new Response('No space left', {status: 507});
+                return Response.json({error: 'No space left'}, {status: 507});
             }
             if (is_new && path in texts) {
                 return new Response('A file exists at the requested path', {status: 409});

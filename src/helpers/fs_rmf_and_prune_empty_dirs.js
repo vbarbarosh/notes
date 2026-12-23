@@ -4,7 +4,15 @@ const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
 
 async function fs_rmf_and_prune_empty_dirs(root, file)
 {
-    await fs_rmf(file);
+    try {
+        await fs_rmf(file);
+    }
+    catch (error) {
+        // None was ever there. The copy kept for a file has a longer name than the file itself.
+        if (error.code !== 'ENAMETOOLONG') {
+            throw error;
+        }
+    }
     await fs_prune_empty_dirs(root, fs_path_dirname(file));
 }
 

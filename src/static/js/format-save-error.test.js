@@ -13,9 +13,13 @@ describe('format_save_error', function () {
         [new TypeError('Failed to fetch'), 'no connection to the server'],
         [new DOMException('signal timed out', 'TimeoutError'), 'the server does not answer'],
         [{status: 404}, 'the note is not there any more'],
+        [{status: 404, reason: 'Not Found'}, 'the note is not there any more'],
         [{status: 413}, 'too big for the server (dir/a.txt)'],
+        [{status: 413, reason: 'The file is larger than 50 MB'}, 'The file is larger than 50 MB (dir/a.txt)'],
         [{status: 507}, 'no room left on the server'],
+        [{status: 507, reason: 'No room left on the disk of the server'}, 'no room left on the server'],
         [{status: 502}, 'the server failed (502)'],
+        [{status: 500, reason: 'The server has no permission'}, 'The server has no permission (dir/a.txt)'],
         [{status: 409}, 'the server refused it (409)'],
     ];
     for (const [error, expected] of items) {

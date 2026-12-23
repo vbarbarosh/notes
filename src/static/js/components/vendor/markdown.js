@@ -1,3 +1,8 @@
+// The colours of code take five seconds for each megabyte, and half a minute when its language is
+// guessed, for that means trying every one. A longer piece of code has none, and in a longer text
+// nothing is guessed.
+const MARKDOWN_COLOURS_MAX_LENGTH = 100*1024;
+
 // https://github.com/Markdown-it/Markdown-it
 app.component('markdown', {
     emits: [],
@@ -13,7 +18,7 @@ app.component('markdown', {
         const md = Vue.markRaw(markdownit({
             html: true,
             linkify: true,
-            highlight: highlight_markdown_code,
+            highlight: (str, lang) => highlight_markdown_code(str, lang, this.value.length <= MARKDOWN_COLOURS_MAX_LENGTH),
         }));
         // markdown-it 15 no longer links bare domains (example.com); keep them links
         md.linkify.set({fuzzyLink: true});
@@ -84,9 +89,9 @@ function markdown_fix_addresses(root, prefix)
     }
 }
 
-function highlight_markdown_code(str, lang)
+function highlight_markdown_code(str, lang, can_guess)
 {
-    const highlighter = window.hljs;
+    const highlighter = (str.length <= MARKDOWN_COLOURS_MAX_LENGTH) ? window.hljs : null;
     if (highlighter && lang && highlighter.getLanguage(lang)) {
         try {
             const out = highlighter.highlight(str, {language: lang, ignoreIllegals: true}).value;
@@ -96,7 +101,7 @@ function highlight_markdown_code(str, lang)
         }
     }
 
-    if (highlighter) {
+    if (highlighter && can_guess) {
         try {
             const out = highlighter.highlightAuto(str).value;
             return `<pre><code class="hljs">${out}</code></pre>`;

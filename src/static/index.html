@@ -34,6 +34,8 @@
 <script src="js/api-jobs-events.js"></script>
 <script src="js/in-turn.js"></script>
 <script src="js/hearts.js"></script>
+<script src="js/server-message.js"></script>
+<script src="js/check-note-text.js"></script>
 <script>
 const app = Vue.createApp({
     template: `
@@ -963,7 +965,10 @@ const app = Vue.createApp({
         },
         save_note_edit: async function ({uid}) {
             const {body, failure_key} = this.editing_notes.get(uid);
-            this.editing_notes.delete(uid);
+            // One that is refused at once stays as it is, the caret in it.
+            if (!is_note_text_too_long(body)) {
+                this.editing_notes.delete(uid);
+            }
             failures_remove(failure_key); // said of the text this one was typed over
             await this.save_text(uid, body);
         },
@@ -982,6 +987,7 @@ const app = Vue.createApp({
             }
         },
         save_note: async function (uid, body) {
+            check_note_text(body);
             const text = {body: `${body.trim()}\n`, updated_at: new Date().toISOString(), saved_at: ++this.moment};
             this.saving_notes.set(uid, text);
             if (this.stored_notes.some(v => (v.uid === uid) && is_note_being_made(v))) {

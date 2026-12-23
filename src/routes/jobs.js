@@ -169,10 +169,14 @@ async function jobs_events_stream(req, res)
 async function jobs_create(req, res)
 {
     const job_name = req.params.job_name;
-    const note_uid = make(req.body.note_uid, {type: 'str'});
+    const note_uid = make(req.body?.note_uid, {type: 'str'});
 
     if (!is_safe_job_name(job_name)) {
         res.status(400).send('Invalid job name');
+        return;
+    }
+    if (!note_uid) {
+        res.status(400).json({error: 'note_uid is required'});
         return;
     }
 

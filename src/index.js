@@ -5,6 +5,7 @@ const body_parser = require('body-parser');
 const cli = require('@vbarbarosh/node-helpers/src/cli');
 const crypto = require('crypto');
 const express = require('express');
+const express_error_handler = require('./helpers/express/express_error_handler');
 const express_log = require('@vbarbarosh/express-helpers/src/express_log');
 const express_params = require('@vbarbarosh/express-helpers/src/express_params');
 const express_routes = require('./helpers/express/express_routes');
@@ -48,7 +49,7 @@ async function main()
     const static_root = fs_path_resolve(__dirname, 'static');
     app.use(express_static_html(static_root));
     app.use(express.static(static_root, {setHeaders: static_cache_headers}));
-    app.use(body_parser.json());
+    app.use(body_parser.json({limit: '8mb'})); // the longest text of a note fits, however it is written: \u0416
 
     const data_dir = fs_path_resolve(__dirname, '../data');
 
@@ -78,7 +79,7 @@ async function main()
         }
         else {
             if (req.user_uid.match(/[^0-9a-zA-Z_-]/)) {
-                next(new Error(`Invalid user_uid: ${req.user_uid}`));
+                next(new UserFriendlyError(`A user name has only letters, digits, "_" and "-": X-Auth-User is ${JSON.stringify(req.user_uid)}`));
                 return;
             }
             req.user_dir = fs_path_safe_resolve(data_dir, `users/${req.user_uid}`);
@@ -101,7 +102,7 @@ async function main()
         {req: 'ALL /{*path}', fn: page404},
     ]);
 
-    app.use(error_handler);
+    app.use(express_error_handler);
 
     // Every hour, and now: the server may have ended while files were on their way.
     setInterval(remove_old_uploads, 3600*1000, data_dir).unref();
@@ -250,31 +251,8 @@ async function data_fetch(req, res)
         return;
     }
 
-    try {
-        harden_download_headers(res, full);
-        await new Promise(function (resolve, reject) {
-            res.sendFile(full, function (error) {
-                if (error) {
-                    reject(error);
-                }
-                else {
-                    resolve();
-                }
-            });
-        });
-    }
-    catch (error) {
-        if (error.code === 'ENOENT' || error.status === 404 || error.statusCode === 404) {
-            if (!res.headersSent) {
-                res.status(404).send('Not Found');
-            }
-            else {
-                res.end();
-            }
-            return;
-        }
-        throw error;
-    }
+    harden_download_headers(res, full);
+    res.sendFile(full);
 }
 
 // GET /r/{*path}.meta
@@ -287,21 +265,11 @@ async function data_meta(req, res)
         return;
     }
 
-    try {
-        const meta = await file_meta_cache({
-            notes_root: `${req.user_dir}/notes`,
-            notes_meta_root: `${req.user_dir}/notes.meta`,
-            relative: await resolve_note_path(req.user_dir, rel),
-        });
-        res.json(meta);
-    }
-    catch (error) {
-        if (error.code === 'ENOENT' || error.status === 404) {
-            res.status(404).send('Not Found');
-            return;
-        }
-        throw error;
-    }
+    res.json(await file_meta_cache({
+        notes_root: `${req.user_dir}/notes`,
+        notes_meta_root: `${req.user_dir}/notes.meta`,
+        relative: await resolve_note_path(req.user_dir, rel),
+    }));
 }
 
 // GET /t/:size/{*path}
@@ -352,37 +320,4 @@ function set_thumbnail_cache_headers(res, meta, size)
         'ETag': `"thumbnail-${THUMBNAIL_VERSION}-${size}-${meta.sha256}"`,
         'Last-Modified': new Date(meta.source.mtime_ms).toUTCString(),
     });
-}
-
-async function error_handler(error, req, res, next)
-{
-    if (error.code === 'ENOENT' || error.status === 404 || error.statusCode === 404) {
-        res.status(404).send('Not Found');
-        return;
-    }
-
-    try {
-        const details = {
-            status: error.response?.status,
-            body: error.response?.data,
-            headers: error.response?.headers,
-            stack: error.stack,
-            url: req.url,
-            originalUrl: req.originalUrl,
-        };
-        req.log(`[error_handler] ⚠️ ${JSON.stringify(details)}`);
-    }
-    catch {
-        req.log(`[error_handler] ⚠️ ${JSON.stringify(error.stack).slice(1, -1)} url=${req.url} originalUrl=${req.originalUrl}`);
-    }
-
-    if (error.code === 'ENOSPC' || error.code === 'EDQUOT') {
-        res.status(507).send({error: 'No room left on the disk of the server'});
-    }
-    else if (error instanceof UserFriendlyError) {
-        res.status(400).send({error: error.message});
-    }
-    else {
-        res.status(400).send({error: 'An error occurred'})
-    }
 }

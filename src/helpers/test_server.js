@@ -1,5 +1,6 @@
 const body_parser = require('body-parser');
 const express = require('express');
+const express_error_handler = require('./express/express_error_handler');
 const express_routes = require('./express/express_routes');
 const fs = require('fs/promises');
 const os = require('os');
@@ -12,7 +13,7 @@ async function test_server(routes, {user_uid = null} = {})
     const user_dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-routes-'));
 
     const app = express();
-    app.use(body_parser.json());
+    app.use(body_parser.json({limit: '8mb'}));
     app.use(function (req, res, next) {
         req.log = function () {};
         req.user_dir = user_dir;
@@ -20,9 +21,7 @@ async function test_server(routes, {user_uid = null} = {})
         next();
     });
     express_routes(app, routes);
-    app.use(function (error, req, res, next) {
-        res.status(error.status || (error.code === 'ENOENT' ? 404 : 500)).send({error: error.message});
-    });
+    app.use(express_error_handler);
 
     const server = await new Promise(function (resolve) {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
