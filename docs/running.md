@@ -179,8 +179,8 @@ With `NOTES_TERMINALS=true` in `.env` the **⋯** menu of a note opens a termina
 in the folder of the note. It is a shell in the container and reads the notes of
 everyone: leave it off when you are not the only one.
 
-It opens at the address in `AUTHWALL_PUBLIC_URL` only; at any other it says
-"session ended" at once.
+It opens at the address in `AUTHWALL_PUBLIC_URL` only; at any other it finds no
+connection.
 
 ## Where everything is kept
 

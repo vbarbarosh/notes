@@ -385,10 +385,23 @@ Messages are JSON:
 
 - client → server: `{"type": "input", "data": "..."}` — keystrokes.
 - client → server: `{"type": "resize", "cols": <n>, "rows": <n>}` — terminal size.
-- server → client: `{"type": "output", "data": "..."}` — shell output.
+- server → client: `{"type": "output", "data": "...", "begin": <n>}` — shell
+  output, and how many characters of it came before this piece.
+- server → client: `{"type": "heartbeat"}` — every 25 seconds, so that no proxy
+  cuts a quiet connection. When nothing has come for a minute, the page takes the
+  connection for dead and makes a new one.
 
 The server keeps a bounded scrollback per session and replays it when a socket
 connects, so a reattaching client is not greeted by a blank screen.
+
+A client that has lost its connection adds `?since=<n>`, how much of the output it
+has, and gets what came after that, so its screen goes on where it was. When the
+server no longer keeps all of it, `begin` says so: the client clears its screen
+first.
+
+The server closes the socket with the code 1000 when the shell has ended. Closed
+in any other way, the shell may still run: the page asks for the active jobs and
+connects again while the terminal is among them.
 
 ### Lifecycle
 

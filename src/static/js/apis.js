@@ -162,9 +162,9 @@ function api_note_file_url(note_uid, path)
     return `/api/v1/notes/${encodeURIComponent(note_uid)}/files/${encoded_path}`;
 }
 
-async function api_jobs_list(filters)
+async function api_jobs_list(filters, options)
 {
-    return http_get_json(urlmod('/api/v1/jobs', filters));
+    return http_get_json(urlmod('/api/v1/jobs', filters), options);
 }
 
 async function api_jobs_create({job_name, note_uid})

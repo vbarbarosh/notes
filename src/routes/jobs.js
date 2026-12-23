@@ -18,6 +18,9 @@ const resolve_note_root_name = require('../helpers/resolve_note_root_name');
 const {WebSocketServer, WebSocket} = require('ws');
 
 const TERMINAL_SCROLLBACK_MAX = 256*1024;
+// A proxy cuts a connection on which nothing goes for a while, often for a minute, and
+// the page takes one on which nothing comes for dead.
+const TERMINAL_HEARTBEAT_MS = 25000;
 
 // Cap concurrent live shells per user so a caller can not exhaust container
 // memory/PIDs by opening terminals without bound.
@@ -455,6 +458,7 @@ function spawn_terminal_session({job_root, note_root, status})
         sockets: new Set(),
         scrollback: [],
         scrollback_size: 0,
+        output_size: 0, // of all it has printed, with what is no longer kept
         finished: false,
     };
     terminal_sessions.set(session_key(status.user_uid, status.uid), session);
@@ -473,13 +477,15 @@ function spawn_terminal_session({job_root, note_root, status})
     pty.onData(function (data) {
         // Keep a bounded scrollback so a socket that connects (or reconnects)
         // after the shell already printed something still sees recent output.
+        const begin = session.output_size;
+        session.output_size += data.length;
         session.scrollback.push(data);
         session.scrollback_size += data.length;
         while (session.scrollback_size > TERMINAL_SCROLLBACK_MAX && session.scrollback.length > 1) {
             session.scrollback_size -= session.scrollback.shift().length;
         }
         for (const ws of session.sockets) {
-            ws_send_output(ws, data);
+            ws_send(ws, {type: 'output', data, begin});
         }
     });
 
@@ -582,20 +588,27 @@ function attach_ws(server)
             return;
         }
 
+        const since = parseInt(url.searchParams.get('since'), 10) || 0;
         wss.handleUpgrade(req, socket, head, function (ws) {
-            attach_terminal_socket(session, ws);
+            attach_terminal_socket(session, ws, since);
         });
     });
 }
 
-function attach_terminal_socket(session, ws)
+// `since`: how much of the output the page has already, when it has lost its connection.
+function attach_terminal_socket(session, ws, since)
 {
     session.sockets.add(ws);
 
-    // Replay recent output so the terminal is not blank right after connecting.
-    if (session.scrollback.length) {
-        ws_send_output(ws, session.scrollback.join(''));
+    // Replay what it has missed, so the terminal goes on where it was; or all that is
+    // kept, when it is new or was away for longer than that.
+    const kept_since = session.output_size - session.scrollback_size;
+    const begin = (since >= kept_since && since <= session.output_size) ? since : kept_since;
+    if (begin < session.output_size) {
+        ws_send(ws, {type: 'output', data: session.scrollback.join('').slice(begin - kept_since), begin});
     }
+
+    const heartbeat = setInterval(() => ws_send(ws, {type: 'heartbeat'}), TERMINAL_HEARTBEAT_MS);
 
     ws.on('message', function (raw) {
         let msg;
@@ -625,6 +638,7 @@ function attach_terminal_socket(session, ws)
     });
 
     ws.on('close', function () {
+        clearInterval(heartbeat);
         session.sockets.delete(ws);
     });
     ws.on('error', function () {
@@ -632,10 +646,10 @@ function attach_terminal_socket(session, ws)
     });
 }
 
-function ws_send_output(ws, data)
+function ws_send(ws, msg)
 {
     if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({type: 'output', data}));
+        ws.send(JSON.stringify(msg));
     }
 }
 

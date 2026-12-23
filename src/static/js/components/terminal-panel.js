@@ -6,8 +6,19 @@
 // job stays `active`, so it can be reopened from its job row. Typing `exit`
 // (or Ctrl-D) ends the shell, which moves the job to the `finished` bucket.
 //
+// A connection that is lost, as by a laptop that sleeps, is made again, and the
+// terminal goes on where it was: the server sends what was printed meanwhile.
+//
 // The window floats free: drag the title bar to move it, drag the bottom-right
 // corner to resize it. xterm.js reflows via a ResizeObserver on the screen.
+
+// The server closes a connection with this code when the shell has ended.
+const TERMINAL_ENDED = 1000;
+const TERMINAL_RETRY_MS = 1000;
+const TERMINAL_RETRY_MAX_MS = 30000;
+const TERMINAL_JOBS_TIMEOUT_MS = 10000;
+const TERMINAL_SILENCE_CHECK_MS = 5000;
+const TERMINAL_SILENCE_MAX_MS = 60000; // the server says something every 25 seconds
 
 app.component('terminal-panel', {
     props: {
@@ -27,6 +38,10 @@ app.component('terminal-panel', {
                 return 'connecting…';
             case 'open':
                 return 'connected';
+            case 'lost':
+                return 'no connection, trying again…';
+            case 'signed-out':
+                return 'you are signed out';
             case 'closed':
                 return 'session ended';
             default:
@@ -54,6 +69,10 @@ app.component('terminal-panel', {
         this.term = null;
         this.fit_addon = null;
         this.ws = null;
+        this.output_size = 0; // how much of the output has come
+        this.retry_ms = TERMINAL_RETRY_MS;
+        this.retry_timer = null;
+        this.silence_timer = null;
         this.resize_observer = null;
         this.drag = null;
         this.setup_terminal();
@@ -113,17 +132,21 @@ app.component('terminal-panel', {
             if (this.job.tty_token) {
                 params.set('token', this.job.tty_token);
             }
-            const query = params.toString();
-            const url = `${proto}://${location.host}/api/v1/jobs/${encodeURIComponent(this.job.uid)}/tty${query ? `?${query}` : ''}`;
+            params.set('since', this.output_size);
+            const url = `${proto}://${location.host}/api/v1/jobs/${encodeURIComponent(this.job.uid)}/tty?${params}`;
             const ws = new WebSocket(url);
             const _this = this;
             this.ws = ws;
+            this.heard_at = Date.now();
+            this.silence_timer = setInterval(this.check_silence, TERMINAL_SILENCE_CHECK_MS);
 
             ws.onopen = function () {
                 _this.connection_state = 'open';
+                _this.retry_ms = TERMINAL_RETRY_MS;
                 _this.fit();
             };
             ws.onmessage = function (event) {
+                _this.heard_at = Date.now();
                 let msg;
                 try {
                     msg = JSON.parse(event.data);
@@ -132,15 +155,80 @@ app.component('terminal-panel', {
                     return;
                 }
                 if (msg.type === 'output' && _this.term) {
-                    _this.term.write(msg.data);
+                    _this.write_output(msg);
                 }
             };
-            ws.onclose = function () {
-                _this.connection_state = 'closed';
-                if (_this.term) {
-                    _this.term.write('\r\n\x1b[33m[ terminal session ended ]\x1b[0m\r\n');
+            ws.onclose = function (event) {
+                _this.drop_connection();
+                if (event.code === TERMINAL_ENDED) {
+                    _this.end_session();
+                }
+                else {
+                    _this.wait_and_retry('lost');
                 }
             };
+        },
+        // A connection can die without a word: a laptop that wakes up in another network
+        // hears nothing of it.
+        check_silence: function () {
+            if (Date.now() - this.heard_at > TERMINAL_SILENCE_MAX_MS) {
+                this.drop_connection();
+                this.wait_and_retry('lost');
+            }
+        },
+        drop_connection: function () {
+            clearInterval(this.silence_timer);
+            if (this.ws) {
+                this.ws.onopen = null;
+                this.ws.onmessage = null;
+                this.ws.onclose = null;
+                try {
+                    this.ws.close();
+                }
+                catch {
+                }
+                this.ws = null;
+            }
+        },
+        // `begin`: how much of the output came before this piece. When that is not what is
+        // here, the server no longer had all that was missed: it begins anew.
+        write_output: function ({data, begin}) {
+            if (begin !== this.output_size) {
+                this.term.reset();
+            }
+            this.term.write(data);
+            this.output_size = begin + data.length;
+        },
+        end_session: function () {
+            this.connection_state = 'closed';
+            this.term.write('\r\n\x1b[33m[ terminal session ended ]\x1b[0m\r\n');
+        },
+        wait_and_retry: function (connection_state) {
+            this.connection_state = connection_state;
+            this.retry_timer = setTimeout(this.retry, this.retry_ms);
+            this.retry_ms = Math.min(2*this.retry_ms, TERMINAL_RETRY_MAX_MS);
+        },
+        // The shell may have ended meanwhile, and a connection that is refused does not say why.
+        retry: async function () {
+            let jobs;
+            try {
+                jobs = await api_jobs_list({bucket: 'active'}, {timeout: TERMINAL_JOBS_TIMEOUT_MS});
+            }
+            catch (error) {
+                if (this.term) {
+                    this.wait_and_retry(error.is_signed_out ? 'signed-out' : 'lost');
+                }
+                return;
+            }
+            if (!this.term) {
+                return; // closed meanwhile
+            }
+            if (jobs.items.some(v => v.uid === this.job.uid)) {
+                this.connect();
+            }
+            else {
+                this.end_session();
+            }
         },
         send: function (msg) {
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -239,21 +327,12 @@ app.component('terminal-panel', {
                 bar.removeEventListener('pointercancel', this.drag_end);
             }
             this.drag = null;
+            clearTimeout(this.retry_timer);
             if (this.resize_observer) {
                 this.resize_observer.disconnect();
                 this.resize_observer = null;
             }
-            if (this.ws) {
-                this.ws.onopen = null;
-                this.ws.onmessage = null;
-                this.ws.onclose = null;
-                try {
-                    this.ws.close();
-                }
-                catch {
-                }
-                this.ws = null;
-            }
+            this.drop_connection();
             if (this.term) {
                 this.term.dispose();
                 this.term = null;
@@ -272,7 +351,7 @@ css`
         flex-direction: column;
         width: min(960px, 92vw);
         height: min(620px, 82vh);
-        min-width: 360px;
+        min-width: min(360px, calc(100vw - 16px));
         min-height: 220px;
         max-width: 98vw;
         max-height: 95vh;
@@ -306,6 +385,7 @@ css`
     .terminal-state {
         margin-left: auto;
         font-size: 11px;
+        white-space: nowrap;
         padding: 2px 8px;
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.12);
@@ -315,6 +395,12 @@ css`
     .terminal-state.open {
         background: rgba(74, 197, 124, 0.22);
         color: #7ee2a3;
+    }
+
+    .terminal-state.lost,
+    .terminal-state.signed-out {
+        background: rgba(255, 178, 84, 0.2);
+        color: #ffc67a;
     }
 
     .terminal-state.closed {

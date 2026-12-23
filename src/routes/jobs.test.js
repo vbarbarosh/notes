@@ -6,6 +6,7 @@ const jobs_routes = require('./jobs');
 const net = require('net');
 const path = require('path');
 const test_server = require('../helpers/test_server');
+const {WebSocket} = require('ws');
 const {mock} = require('node:test');
 const {promisify} = require('util');
 
@@ -130,17 +131,6 @@ describe('opening a terminal', function () {
         }
         return {offered, status};
     }
-
-    function restore_env(values) {
-        for (const [name, value] of Object.entries(values)) {
-            if (value === undefined) {
-                delete process.env[name];
-            }
-            else {
-                process.env[name] = value;
-            }
-        }
-    }
 });
 
 describe('the terminal of a job', function () {
@@ -175,3 +165,146 @@ describe('the terminal of a job', function () {
         });
     }
 });
+
+describe('the connection of a terminal', function () {
+    this.timeout(30000);
+    const {NOTES_TERMINALS, SHELL} = process.env;
+    let app;
+    let job;
+
+    afterEach(async function () {
+        await end_shell();
+        restore_env({NOTES_TERMINALS, SHELL});
+        await app.close();
+    });
+
+    it('goes on where it was for a page that comes back', async function () {
+        await run_shell('cat'); // a line that is typed comes twice: from the terminal, and from cat
+        const first = connect(0);
+        await type(first, 'one\n');
+        await until(() => text(first) === 'one\r\none\r\n');
+        first.ws.terminate();
+        const other = connect(0);
+        await type(other, 'two\n');
+        await until(() => text(other) === 'one\r\none\r\ntwo\r\ntwo\r\n');
+        const back = connect(10);
+        await until(() => text(back) === 'two\r\ntwo\r\n');
+        assert.equal(back.pieces[0].begin, 10);
+        const last = connect(20); // it has missed nothing
+        await type(last, 'three\n');
+        await until(() => [other, back, last].every(v => text(v).endsWith('three\r\nthree\r\n')));
+        assert.equal(text(last), 'three\r\nthree\r\n');
+        for (const {pieces} of [other, back, last]) {
+            const ends = pieces.map(v => v.begin + v.data.length);
+            assert.deepEqual(pieces.slice(1).map(v => v.begin), ends.slice(0, -1));
+            assert.equal(ends.at(-1), 34);
+        }
+    });
+
+    it('begins with what is kept for one that is new, or was away for too long', async function () {
+        await run_shell('seq 100000; exec cat');
+        const size = 688895; // of the 100000 lines
+        const first = connect(0);
+        await until(() => first.pieces.length && first.pieces.at(-1).begin + first.pieces.at(-1).data.length === size);
+        for (const since of [0, 5, -5, size + 1, 'x', '']) {
+            const client = connect(since);
+            await until(() => client.pieces.length);
+            const [{data, begin}] = client.pieces;
+            assert.equal(begin + data.length, size);
+            assert.ok(data.endsWith('\r\n99999\r\n100000\r\n'));
+            assert.ok(data.length > 200*1024 && data.length <= 256*1024, `${since}: ${data.length}`);
+        }
+    });
+
+    it('is told when the shell has ended', async function () {
+        await run_shell('cat');
+        const client = connect(0);
+        await type(client, '\x04');
+        await until(() => client.code);
+        assert.equal(client.code, 1000);
+    });
+
+    it('is not quiet for longer than half a minute', async function () {
+        await run_shell('cat');
+        mock.timers.enable({apis: ['setInterval']});
+        const set = mock.method(globalThis, 'setInterval');
+        const clear = mock.method(globalThis, 'clearInterval');
+        try {
+            const client = connect(0);
+            await until(() => client.ws.readyState === WebSocket.OPEN);
+            mock.timers.tick(60000);
+            await until(() => client.heartbeats === 2);
+            client.ws.close();
+            await until(() => clear.mock.callCount()); // the server hears of it as well
+            assert.deepEqual(clear.mock.calls.map(v => v.arguments[0]), set.mock.calls.map(v => v.result));
+        }
+        finally {
+            clear.mock.restore();
+            set.mock.restore();
+            mock.timers.reset();
+        }
+    });
+
+    async function run_shell(commands) {
+        app = await test_server(jobs_routes, {user_uid: 'alice'});
+        jobs_routes.attach_ws(app.server);
+        await fs.mkdir(path.join(app.user_dir, 'notes', NOTE_UID), {recursive: true});
+        const file = path.join(app.user_dir, 'shell');
+        await fs.writeFile(file, `#!/bin/sh\n${commands}\n`, {mode: 0o755});
+        restore_env({NOTES_TERMINALS: 'true', SHELL: file});
+        job = await (await app.send_json('POST', '/api/v1/jobs/terminal', {note_uid: NOTE_UID})).json();
+    }
+
+    async function end_shell() {
+        const client = connect(0);
+        client.ws.on('error', function () {}); // when it has ended already
+        await type(client, '\x04');
+        while ((await fs.readdir(path.join(app.user_dir, 'jobs', 'active'))).length) {
+            await new Promise(v => setTimeout(v, 50));
+        }
+    }
+
+    function connect(since) {
+        const query = new URLSearchParams({user: 'alice', token: job.tty_token, since});
+        const ws = new WebSocket(`${app.base_url.replace('http', 'ws')}/api/v1/jobs/${job.uid}/tty?${query}`);
+        const out = {ws, pieces: [], heartbeats: 0, code: null};
+        ws.on('message', function (raw) {
+            const msg = JSON.parse(raw);
+            if (msg.type === 'heartbeat') {
+                out.heartbeats++;
+            }
+            else {
+                out.pieces.push(msg);
+            }
+        });
+        ws.on('close', v => out.code = v);
+        return out;
+    }
+
+    async function type(client, data) {
+        await until(() => client.ws.readyState !== WebSocket.CONNECTING);
+        client.ws.send(JSON.stringify({type: 'input', data}));
+    }
+
+    function text({pieces}) {
+        return pieces.map(v => v.data).join('');
+    }
+
+    async function until(fn) {
+        while (!fn()) {
+            await new Promise(v => setTimeout(v, 10));
+        }
+    }
+});
+
+function restore_env(values)
+{
+    for (const [name, value] of Object.entries(values)) {
+        if (value === undefined) {
+            delete process.env[name];
+        }
+        else {
+            process.env[name] = value;
+        }
+    }
+}

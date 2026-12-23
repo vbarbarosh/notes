@@ -181,6 +181,10 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - A picture can be pasted into a note in WebKit, the engine of Safari, as well.
 
+- A terminal whose connection drops, as when a laptop sleeps, connects again by
+  itself and goes on where it was. It said "session ended" while the shell was
+  still at work.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
