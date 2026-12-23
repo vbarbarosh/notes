@@ -283,6 +283,20 @@ describe('the page of a note', function () {
     it('knows the jobs by the newest answer', () => check_jobs(make_note_page('first')));
 });
 
+describe('the corner of the notes pages', function () {
+    // By the rules of CSS an element can stand clear only of what comes before it.
+    for (const name of ['index.html', 'note.html']) {
+        it(`has the list of uploads after the players and before the messages in ${name}`, function () {
+            const text = fs.readFileSync(`${__dirname}/${name}`, 'utf8');
+            const players = ['<mini-player', 'class="youtube-player"'].filter(v => text.includes(v));
+            const places = [...players, '<uploads-panel', '<failures-panel'].map(v => text.indexOf(v));
+            assert.equal(players.length, name === 'index.html' ? 2 : 1);
+            assert.ok(places.every(v => v !== -1));
+            assert.deepEqual(places, places.toSorted((a, b) => a - b));
+        });
+    }
+});
+
 async function check_jobs(promise)
 {
     const page = await promise;

@@ -682,38 +682,59 @@ body {
     color: #fff;
 }
 
-/* In the corner when the mini player leaves room below it, else above it or
-   beside it. */
-.youtube-player {
+/* What opens in the lower right corner stands above the players that came before
+   it, but not under the theme button, which would cover the video's own ×; else
+   below them, right of them, left of them, above the video alone, or over them.
+   The browser keeps a place for as long as it has room, so one that says no more
+   than "in the corner" would stay over a player that is dragged back there. */
+.youtube-player,
+.upload-progress-panel {
     position: fixed;
-    top: calc(anchor(--mini-player bottom, -10px) + 10px);
+    top: 60px;
     right: 18px;
-    bottom: 18px;
+    bottom: calc(max(anchor(--mini-player top, 8px), anchor(--youtube-player top, 8px)) + 10px);
     align-self: end;
+    position-try-fallbacks: --below-players, --right-of-players, --left-of-players, --above-video, --over-players;
+}
+
+@position-try --below-players {
+    top: calc(max(anchor(--mini-player bottom, -10px), anchor(--youtube-player bottom, -10px)) + 10px);
+    bottom: 18px;
+}
+
+@position-try --right-of-players {
+    top: auto;
+    left: calc(max(anchor(--mini-player right, -10px), anchor(--youtube-player right, -10px)) + 10px);
+    bottom: 18px;
+    justify-self: end;
+}
+
+@position-try --left-of-players {
+    top: auto;
+    right: calc(max(anchor(--mini-player left, 8px), anchor(--youtube-player left, 8px)) + 10px);
+    bottom: 18px;
+}
+
+@position-try --above-video {
+    right: anchor(--youtube-player right, 18px);
+    bottom: calc(anchor(--youtube-player top, 8px) + 10px);
+}
+
+/* Always has room: without it the browser may keep a place outside the window. */
+@position-try --over-players {
+    top: auto;
+    bottom: 18px;
+}
+
+.youtube-player {
     z-index: 510;
     anchor-name: --youtube-player;
-    position-try-fallbacks: --above-mini-player, --left-of-mini-player, --youtube-player-corner;
     width: min(380px, calc(100vw - 36px));
     overflow: hidden;
     border: 1px solid var(--color-line);
     border-radius: 8px;
     background: var(--color-surface);
     box-shadow: 0 16px 38px var(--color-shadow-player);
-}
-
-/* Below the theme button, which would cover the player's own ×. */
-@position-try --above-mini-player {
-    top: 60px;
-    bottom: calc(anchor(--mini-player top, 8px) + 10px);
-}
-
-@position-try --left-of-mini-player {
-    top: auto;
-    right: calc(anchor(--mini-player left, 8px) + 10px);
-}
-
-@position-try --youtube-player-corner {
-    top: auto;
 }
 
 .youtube-player-head {

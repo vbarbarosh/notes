@@ -155,6 +155,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   "Stop" keeps back those that wait. Their list stays inside the window, and the
   browser asks before the page is closed on them.
 
+- The list of uploads no longer lies over the music player and the video, where it
+  hid their buttons: wherever there is room it stands above them or beside them.
+  The messages keep clear of all three, and no longer stay over the player once
+  there is room again.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

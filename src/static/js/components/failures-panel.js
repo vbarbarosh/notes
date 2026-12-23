@@ -102,10 +102,16 @@ app.component('failures-panel', {
 });
 
 css`
+    /* In the lower left corner when what stands at the right leaves room for it;
+       else above the list of uploads, right of a player at the left edge, above
+       all of them, or over them. */
     .failures-panel {
         position: fixed;
         left: 18px;
+        right: calc(max(anchor(--mini-player left, 8px), anchor(--youtube-player left, 8px), anchor(--uploads-panel left, 8px)) + 10px);
         bottom: 18px;
+        justify-self: start;
+        position-try-fallbacks: --failures-above-uploads, --failures-right-of-player, --failures-above-all, --failures-over-all;
         z-index: 1200;
         width: min(460px, calc(100vw - 36px));
         max-height: 60vh;
@@ -113,16 +119,29 @@ css`
         border-radius: 10px;
     }
 
-    /* No room for two columns: above what stands in the other corner. */
-    @media (max-width: 880px) {
-        .failures-panel {
-            bottom: calc(max(anchor(--mini-player top, 8px), anchor(--youtube-player top, 8px), anchor(--uploads-panel top, 8px)) + 10px);
-            position-try-fallbacks: --failures-panel-corner;
-        }
+    /* Out of the page while it is empty: the browser keeps the last place that
+       had room for it, and the next message would open there. */
+    .failures-panel:empty {
+        display: none;
     }
 
-    @position-try --failures-panel-corner {
-        bottom: 18px;
+    @position-try --failures-above-uploads {
+        right: calc(max(anchor(--mini-player left, 8px), anchor(--youtube-player left, 8px)) + 10px);
+        bottom: calc(anchor(--uploads-panel top, 8px) + 10px);
+    }
+
+    @position-try --failures-right-of-player {
+        left: calc(anchor(--mini-player right, 8px) + 10px);
+        right: calc(max(anchor(--youtube-player left, 8px), anchor(--uploads-panel left, 8px)) + 10px);
+    }
+
+    @position-try --failures-above-all {
+        right: auto;
+        bottom: calc(max(anchor(--mini-player top, 8px), anchor(--youtube-player top, 8px), anchor(--uploads-panel top, 8px)) + 10px);
+    }
+
+    @position-try --failures-over-all {
+        right: auto;
     }
 
     /* A row opens to its height and closes from it. */

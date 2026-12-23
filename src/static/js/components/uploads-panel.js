@@ -198,17 +198,15 @@ app.component('uploads-panel', {
 });
 
 css`
+    /* Its place, clear of the players, is in theme.css. */
     .upload-progress-panel {
-        position: fixed;
-        bottom: 20px;
-        right: 20px;
         anchor-name: --uploads-panel;
         background: var(--color-surface-raised);
         border: 1px solid var(--color-line);
         border-radius: 10px;
         padding: 12px 16px;
         box-sizing: border-box;
-        width: min(340px, calc(100vw - 40px));
+        width: min(340px, calc(100vw - 36px));
         box-shadow: 0 4px 16px var(--color-shadow-menu);
         z-index: 1000;
     }

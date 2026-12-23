@@ -57,8 +57,6 @@ const app = Vue.createApp({
                 v-on:upload="upload_files" />
         </div>
 
-        <uploads-panel />
-
         <note-jump />
 
         <div v-if="youtube_player" class="youtube-player">
@@ -77,6 +75,8 @@ const app = Vue.createApp({
         </div>
 
         <!-- After the players: an element stands clear only of what comes before it. -->
+        <uploads-panel />
+
         <failures-panel />
 
         <terminal-panel
