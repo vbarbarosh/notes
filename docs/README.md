@@ -157,6 +157,19 @@ treats the note-root `README.md` as the note body and demonstrates listing,
 uploading, editing, moving, and deleting files below `files/`. Uploads above
 50 MB automatically use the chunked multipart upload API.
 
+Its helpers in `/js/` keep a text as it was, in your app too:
+
+- `decode_text(bytes)` of `decode-text.js` gives the text of a file, or null when
+  it is none. Without `is_exact` a save would change what nobody touched: show it
+  read only.
+- `keep_line_ends(before, edited)` of `keep-line-ends.js` gives each line its own
+  end back: a `<textarea>` makes every one `\n`.
+- `in_turn(key, fn)` of `in-turn.js` sends the changes of one file one after
+  another: of two saves at once the older one could come last.
+
+Make a new file with `PUT …?overwrite=0`: the list on your page may be older than
+the file.
+
 Once the session has ended, the sign-in proxy answers with a redirect to its own
 page, and `fetch` gives that page as if it were the file. Load
 `/js/app-fetch.js` and use `app_fetch(url, options)` instead: it throws then,

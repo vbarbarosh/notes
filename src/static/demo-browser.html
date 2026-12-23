@@ -212,6 +212,9 @@
 </style>
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
+<script src="/js/decode-text.js"></script>
+<script src="/js/in-turn.js"></script>
+<script src="/js/keep-line-ends.js"></script>
 </head>
 <body>
 <div class="app">
@@ -262,7 +265,7 @@
       </div>
     </aside>
 
-    <section class="panel workspace">
+    <section class="panel workspace" id="workspace">
       <div class="workspace-head">
         <div>
           <div class="file-path" id="file-path">No note selected</div>
@@ -298,6 +301,8 @@
 const state = {
   notes: [],
   note: null,
+  note_token: 0,
+  turn_keys: new Map(),
   selected: null,
   selection_token: 0,
   original_content: '',
@@ -311,6 +316,8 @@ const editable_extensions = new Set([
 const max_edit_size = 2 * 1024 * 1024;
 const chunked_upload_threshold = 50 * 1024 * 1024;
 const upload_chunk_size = 10 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 120000; // enough for 2 MB on a slow line; one without an answer would hold up all after it
+const name_collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
 const elements = Object.fromEntries(Array.from(document.querySelectorAll('[id]')).map(function (element) {
   return [element.id.replaceAll('-', '_'), element];
 }));
@@ -357,6 +364,9 @@ async function load_notes()
       ? requested_uid
       : state.notes[0]?.uid;
     if (selected_uid) {
+      if (requested_uid && (requested_uid !== selected_uid)) {
+        show_toast('The note of this link is not there any more. The newest one is open.', 8000);
+      }
       await select_note(selected_uid);
     }
     else {
@@ -392,22 +402,73 @@ async function select_note(note_uid)
   if (!note_uid) {
     return;
   }
-  if (!confirm_discard_changes('Discard unsaved changes and open another note?')) {
-    elements.note_select.value = state.note?.uid || '';
+  if (note_uid === state.note?.uid || !confirm_discard_changes('Discard unsaved changes and open another note?')) {
+    keep_shown_note();
     return;
   }
+  const note_token = ++state.note_token;
+  elements.note_select.value = note_uid;
+  elements.editor.blur(); // inert alone leaves it the keys in Safari
+  render_tree();
   set_loading(true, 'Loading note…');
   try {
-    const note = await api_request('GET', `/api/v1/notes/${note_uid}`);
-    state.original_content = elements.editor.value;
+    const note = await fetch_note(note_uid);
+    if (note_token !== state.note_token) {
+      return; // another one was chosen since
+    }
     state.note = note;
-    state.selected = null;
-    elements.note_select.value = note.uid;
     const url = new URL(location.href);
     url.searchParams.set('note', note.uid);
     history.replaceState(null, '', url);
     render_note();
-    select_readme();
+    open_readme();
+  }
+  catch (error) {
+    if (note_token === state.note_token) {
+      show_error(error);
+      keep_shown_note();
+    }
+  }
+}
+
+// The note shown was chosen again, or another one was refused or did not open. Everything stays,
+// whatever is on its way.
+function keep_shown_note()
+{
+  ++state.note_token;
+  elements.note_select.value = state.note?.uid || '';
+  render_tree();
+  set_loading(false);
+}
+
+// Whether the note chosen in the picker is still on its way. Until it is there nothing of the one
+// before can be used: it would be taken for its own.
+function is_note_loading()
+{
+  const note_uid = elements.note_select.value;
+  return (note_uid !== '') && (note_uid !== state.note?.uid);
+}
+
+function fetch_note(note_uid)
+{
+  return request_in_turn(note_uid, 'README.md', v => api_request('GET', `/api/v1/notes/${note_uid}`, {signal: v}));
+}
+
+// Reads the note again after a change of it. With a `view` that is still the same the file `path`
+// is opened, or README.md; otherwise its list alone is drawn anew.
+async function reload_note(note_uid, path, view)
+{
+  try {
+    const note = await fetch_note(note_uid);
+    if (note_uid !== state.note.uid) {
+      return;
+    }
+    state.note = note;
+    render_note();
+    if (is_same_view(view)) {
+      const file = note.files.find(v => v.path === path);
+      await (file ? open_file(file) : open_readme());
+    }
   }
   catch (error) {
     show_error(error);
@@ -415,6 +476,18 @@ async function select_note(note_uid)
   finally {
     set_loading(false);
   }
+}
+
+// What is open now, and its text. When an answer comes later, it tells whether something else was
+// opened, typed or saved since: that stays.
+function make_view()
+{
+  return {selection_token: state.selection_token, content: elements.editor.value};
+}
+
+function is_same_view(view)
+{
+  return (view?.selection_token === state.selection_token) && (!is_dirty() || (elements.editor.value === view.content));
 }
 
 async function refresh_note()
@@ -429,21 +502,7 @@ async function refresh_note()
   const selected_path = state.selected?.kind === 'file' ? state.selected.file.path : null;
   set_busy(elements.refresh_note, true, '…');
   try {
-    const note = await api_request('GET', `/api/v1/notes/${state.note.uid}`);
-    state.original_content = elements.editor.value;
-    state.note = note;
-    state.selected = null;
-    render_note();
-    const selected_file = selected_path && note.files.find(function (file) { return file.path === selected_path; });
-    if (selected_file) {
-      await select_file(selected_file);
-    }
-    else {
-      select_readme();
-    }
-  }
-  catch (error) {
-    show_error(error);
+    await reload_note(state.note.uid, selected_path, make_view());
   }
   finally {
     set_busy(elements.refresh_note, false, 'Refresh');
@@ -462,6 +521,10 @@ function render_note()
 function render_tree()
 {
   elements.tree.replaceChildren();
+  if (is_note_loading()) {
+    elements.tree.innerHTML = '<div class="tree-empty">Loading note…</div>';
+    return;
+  }
   if (!state.note) {
     elements.tree.innerHTML = '<div class="tree-empty">Select a note.</div>';
     return;
@@ -512,9 +575,22 @@ function tree_entries(files)
     const parts = file.path.split('/');
     entries.push({kind: 'file', path: file.path, name: parts.at(-1), depth: parts.length - 1, file});
   });
-  return entries.sort(function (a, b) {
-    return a.path.localeCompare(b.path, undefined, {numeric: true, sensitivity: 'base'}) || a.kind.localeCompare(b.kind);
-  });
+  return entries.sort((a, b) => compare_paths(a.path, b.path));
+}
+
+// Name by name: of the paths as a whole "a-b.txt" would stand between "a" and "a/x.txt".
+function compare_paths(a, b)
+{
+  const a_names = a.split('/');
+  const b_names = b.split('/');
+  let i = 0;
+  while (i < a_names.length && a_names[i] === b_names[i]) {
+    ++i;
+  }
+  if (i === a_names.length || i === b_names.length) {
+    return a_names.length - b_names.length;
+  }
+  return name_collator.compare(a_names[i], b_names[i]) || (a_names[i] < b_names[i] ? -1 : 1);
 }
 
 function make_folder_row(name, depth)
@@ -550,40 +626,49 @@ function make_file_row(options)
   return row;
 }
 
-function select_readme()
+async function select_readme()
+{
+  if (confirm_discard_changes('Discard unsaved changes and open README.md?')) {
+    ++state.selection_token; // what was asked for before is older than this choice
+    set_loading(true, 'Loading README.md…');
+    await reload_note(state.note.uid, null, make_view());
+  }
+}
+
+function open_readme()
 {
   ++state.selection_token;
-  set_loading(false);
   revoke_preview();
   state.selected = {kind: 'readme'};
-  state.original_content = state.note.body || '';
-  elements.editor.value = state.original_content;
+  set_loading(false);
+  open_text({text: state.note.body || '', is_exact: true});
   elements.file_path.textContent = 'README.md';
   elements.file_meta.textContent = 'Note body · PATCH /api/v1/notes/:note_uid';
   elements.empty_workspace.classList.add('hidden');
   elements.viewer.classList.add('hidden');
-  elements.editor.classList.remove('hidden');
   elements.rename_field.classList.add('hidden');
   elements.rename_button.classList.add('hidden');
   elements.readme_hint.classList.remove('hidden');
   elements.open_file.disabled = false;
   elements.download_file.disabled = true;
   elements.delete_file.disabled = true;
-  elements.save_button.disabled = true;
+  update_dirty_state();
   elements.save_button.textContent = 'PATCH README.md';
   render_tree();
 }
 
 async function select_file(file)
 {
-  if (!confirm_discard_changes('Discard unsaved changes and open another file?')) {
-    return;
+  if (confirm_discard_changes('Discard unsaved changes and open another file?')) {
+    await open_file(file);
   }
+}
+
+async function open_file(file)
+{
   const selection_token = ++state.selection_token;
-  state.original_content = elements.editor.value;
   revoke_preview();
-  state.selected = {kind: 'file', file, blob: null, editable: false};
-  state.original_content = '';
+  state.selected = {kind: 'file', file, is_loading: true};
   elements.file_path.textContent = `files/${file.path}`;
   elements.file_meta.textContent = `${file.mime || 'unknown'} · ${format_bytes(file.size)} · ${format_date(file.updated_at)}`;
   elements.rename_path.value = file.path;
@@ -596,32 +681,26 @@ async function select_file(file)
   elements.open_file.disabled = false;
   elements.download_file.disabled = false;
   elements.delete_file.disabled = false;
-  elements.save_button.disabled = true;
+  update_dirty_state();
   elements.save_button.textContent = 'PUT save file';
   render_tree();
   set_loading(true, `Loading ${file.path}…`);
   try {
+    // A save of this very file may still be on its way.
+    await request_in_turn(state.note.uid, `files/${file.path}`, async function () {});
     const response = await app_fetch(file.url);
     if (!response.ok) {
       throw new Error(`Could not load file: ${response.status}`);
     }
     const blob = await response.blob();
+    const decoded = is_editable_file(file) ? decode_text(new Uint8Array(await blob.arrayBuffer())) : null;
     if (selection_token !== state.selection_token) {
       return;
     }
-    if (is_editable_file(file)) {
-      const content = await blob.text();
-      if (selection_token !== state.selection_token) {
-        return;
-      }
-      state.selected.editable = true;
-      state.selected.blob = blob;
-      state.original_content = content;
-      elements.editor.value = content;
-      elements.editor.classList.remove('hidden');
+    if (decoded) {
+      open_text(decoded);
     }
     else {
-      state.selected.blob = blob;
       render_preview(file, blob);
     }
   }
@@ -633,8 +712,23 @@ async function select_file(file)
   }
   finally {
     if (selection_token === state.selection_token) {
+      state.selected.is_loading = false;
       set_loading(false);
     }
+  }
+}
+
+// A textarea gives back every line end as \n: a change is seen by what it gives, and `text` has the
+// lines as they came. A text that could not be saved as it was is there to be read.
+function open_text({text, encoding, has_bom, is_exact})
+{
+  Object.assign(state.selected, {text, has_bom});
+  elements.editor.value = text;
+  elements.editor.readOnly = !is_exact;
+  elements.editor.classList.remove('hidden');
+  state.original_content = elements.editor.value;
+  if (!is_exact) {
+    elements.file_meta.textContent += ` · read only: not all of it is in UTF-8, shown as ${encoding}`;
   }
 }
 
@@ -692,34 +786,32 @@ async function save_selected()
   if (!state.note || !state.selected || !is_dirty()) {
     return;
   }
-  const note = state.note;
+  const note_uid = state.note.uid;
   const selected = state.selected;
-  const selection_token = state.selection_token;
+  const selection_token = ++state.selection_token; // what was asked for before is older than this text
   const content = elements.editor.value;
+  const turn_path = (selected.kind === 'readme') ? 'README.md' : `files/${selected.file.path}`;
   set_busy(elements.save_button, true, 'Saving…');
   try {
-    if (selected.kind === 'readme') {
-      await api_request('PATCH', `/api/v1/notes/${note.uid}`, {json: {body: content}});
-      note.body = content;
-    }
-    else {
-      const file = state.selected.file;
-      const form = new FormData();
-      form.append('file', new Blob([content], {type: file.mime || 'text/plain'}), basename(file.path));
-      const saved_file = await api_request('PUT', file_api_url(file.path), {form});
-      replace_file(saved_file, note);
-      if (selection_token === state.selection_token) {
-        state.selected.file = saved_file;
+    await request_in_turn(note_uid, turn_path, async function (signal) {
+      const text = keep_line_ends(selected.text, content);
+      if (selected.kind === 'readme') {
+        await api_request('PATCH', `/api/v1/notes/${note_uid}`, {json: {body: text}, signal});
       }
-    }
+      else {
+        const {path, mime} = selected.file;
+        const form = new FormData();
+        form.append('file', new Blob([selected.has_bom ? '\uFEFF' : '', text], {type: mime || 'text/plain'}), basename(path));
+        selected.file = await api_request('PUT', file_api_url(note_uid, path), {form, signal});
+      }
+      selected.text = text;
+    });
     if (selection_token === state.selection_token) {
       state.original_content = content;
       update_dirty_state();
     }
-    if (state.note === note) {
-      render_note();
-    }
     show_toast('Saved.');
+    reload_note(note_uid); // for its list alone: nobody waits for that
   }
   catch (error) {
     show_error(error);
@@ -742,24 +834,31 @@ async function upload_files()
   if (!confirm_discard_changes('Discard unsaved changes and open the uploaded file?')) {
     return;
   }
+  const note_uid = elements.note_select.value;
+  const view = make_view();
   const folder = clean_folder(elements.upload_folder.value);
+  let last_file = null;
   set_busy(elements.upload_button, true, 'Uploading…');
   try {
-    let last_file = null;
     for (let file_index = 0; file_index < files.length; ++file_index) {
       const file = files[file_index];
       const path = folder ? `${folder}/${file.name}` : file.name;
-      last_file = await upload_file(state.note.uid, path, file, function (progress) {
+      last_file = await upload_file(note_uid, path, file, function (progress) {
         const percent = Math.round(progress * 100);
         elements.upload_status.textContent = `${file_index + 1}/${files.length} · ${path} · ${percent}%`;
       });
     }
-    elements.upload_files.value = '';
-    await reload_note(last_file?.path);
-    show_toast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
+    if (Array.from(elements.upload_files.files).every(v => files.includes(v))) { // no others were chosen since
+      elements.upload_files.value = '';
+    }
+    show_toast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded to ${note_uid}.`);
+    await reload_note(note_uid, last_file.path, view);
   }
   catch (error) {
     show_error(error);
+    if (last_file) {
+      await reload_note(note_uid, last_file.path, view);
+    }
   }
   finally {
     set_busy(elements.upload_button, false, 'POST upload');
@@ -816,18 +915,19 @@ async function create_text_file()
   if (!confirm_discard_changes('Discard unsaved changes and create another file?')) {
     return;
   }
-  const exists = state.note.files.some(function (file) { return file.path === path; });
-  if (exists && !confirm(`Replace files/${path}?`)) {
-    return;
-  }
+  const note_uid = elements.note_select.value;
+  const view = make_view();
   set_busy(elements.new_file_button, true, 'Creating…');
   try {
-    const form = new FormData();
-    form.append('file', new Blob([''], {type: mime_for_path(path)}), basename(path));
-    const file = await api_request('PUT', file_api_url(path), {form});
-    elements.new_file_path.value = '';
-    await reload_note(file.path);
+    const file = await create_empty_file(note_uid, path);
+    if (!file) {
+      return;
+    }
+    if (clean_file_path(elements.new_file_path.value) === path) {
+      elements.new_file_path.value = '';
+    }
     show_toast('Text file created.');
+    await reload_note(note_uid, file.path, view);
   }
   catch (error) {
     show_error(error);
@@ -835,6 +935,28 @@ async function create_text_file()
   finally {
     set_busy(elements.new_file_button, false, 'PUT new file');
   }
+}
+
+// The list on the page may be older than the file: the server says whether the path is free.
+async function create_empty_file(note_uid, path)
+{
+  try {
+    return await put_empty_file(note_uid, path, '?overwrite=0');
+  }
+  catch (error) {
+    if (error.message !== 'A file exists at the requested path') {
+      throw error;
+    }
+  }
+  return confirm(`files/${path} is there already. Replace it with an empty file?`) ? put_empty_file(note_uid, path) : null;
+}
+
+function put_empty_file(note_uid, path, query = '')
+{
+  const url = `${file_api_url(note_uid, path)}${query}`;
+  const form = new FormData();
+  form.append('file', new Blob([''], {type: mime_for_path(path)}), basename(path));
+  return request_in_turn(note_uid, `files/${path}`, v => api_request('PUT', url, {form, signal: v}));
 }
 
 async function rename_selected()
@@ -851,11 +973,20 @@ async function rename_selected()
   if (!confirm_discard_changes('Discard unsaved content changes and rename the stored file?')) {
     return;
   }
+  const note_uid = state.note.uid;
+  const view = make_view();
   set_busy(elements.rename_button, true, 'Moving…');
   try {
-    const file = await api_request('PATCH', file_api_url(selected.file.path), {json: {path: destination}});
-    await reload_note(file.path);
+    const turn_path = `files/${selected.file.path}`;
+    share_turns(note_uid, turn_path, `files/${destination}`);
+    await request_in_turn(note_uid, turn_path, async function (signal) {
+      selected.file = await api_request('PATCH', file_api_url(note_uid, selected.file.path), {json: {path: destination}, signal});
+    });
+    if (state.selected === selected) {
+      elements.file_path.textContent = `files/${selected.file.path}`;
+    }
     show_toast('File moved.');
+    await reload_note(note_uid, selected.file.path, view);
   }
   catch (error) {
     show_error(error);
@@ -877,11 +1008,13 @@ async function delete_selected()
   if (!confirm(`Move files/${selected.file.path} to trash?`)) {
     return;
   }
+  const note_uid = state.note.uid;
+  const view = make_view();
   set_busy(elements.delete_file, true, 'Deleting…');
   try {
-    await api_request('DELETE', file_api_url(selected.file.path));
-    await reload_note();
+    await request_in_turn(note_uid, `files/${selected.file.path}`, v => api_request('DELETE', file_api_url(note_uid, selected.file.path), {signal: v}));
     show_toast('File moved to trash.');
+    await reload_note(note_uid, null, view);
   }
   catch (error) {
     show_error(error);
@@ -892,28 +1025,24 @@ async function delete_selected()
   }
 }
 
-async function reload_note(selected_path = null)
+// What is asked for one file goes one after another: of two saves the slower one would win, a save
+// sent during a rename would bring the old name back, and what is read during a save would be the
+// old text. README.md comes with its note.
+function request_in_turn(note_uid, path, fn)
 {
-  const note = await api_request('GET', `/api/v1/notes/${state.note.uid}`);
-  state.original_content = elements.editor.value;
-  state.note = note;
-  state.selected = null;
-  render_note();
-  const file = selected_path && note.files.find(function (item) { return item.path === selected_path; });
-  if (file) {
-    await select_file(file);
-  }
-  else {
-    select_readme();
-  }
+  return in_turn(turn_key(note_uid, path), () => fn(AbortSignal.timeout(REQUEST_TIMEOUT_MS)));
 }
 
-function replace_file(file, note = state.note)
+function turn_key(note_uid, path)
 {
-  const index = note.files.findIndex(function (item) { return item.path === file.path; });
-  if (index !== -1) {
-    note.files[index] = file;
-  }
+  const key = `note:${note_uid}/${path}`;
+  return state.turn_keys.get(key) || key;
+}
+
+// A file that gets a new name goes on in the turns of the old one: a save may still be among them.
+function share_turns(note_uid, path, new_path)
+{
+  state.turn_keys.set(`note:${note_uid}/${new_path}`, turn_key(note_uid, path));
 }
 
 function open_selected()
@@ -958,7 +1087,7 @@ async function api_request(method, url, options = {})
   else if (options.form) {
     body = options.form;
   }
-  const response = await app_fetch(url, {method, headers, body});
+  const response = await app_fetch(url, {method, headers, body, signal: options.signal});
   if (!response.ok) {
     const message = await response.text();
     throw new Error(message || `${response.status} ${response.statusText}`);
@@ -970,9 +1099,9 @@ async function api_request(method, url, options = {})
   return content_type.includes('json') ? response.json() : response.text();
 }
 
-function file_api_url(path)
+function file_api_url(note_uid, path)
 {
-  return `/api/v1/notes/${state.note.uid}/files/${encode_path(path)}`;
+  return `/api/v1/notes/${note_uid}/files/${encode_path(path)}`;
 }
 
 function encode_path(path)
@@ -1105,6 +1234,10 @@ function set_busy(button, busy, label)
 
 function set_loading(loading, message = 'Loading…')
 {
+  elements.workspace.inert = is_note_loading();
+  if (!loading && (is_note_loading() || state.selected?.is_loading)) {
+    return;
+  }
   elements.loading.textContent = message;
   elements.loading.classList.toggle('hidden', !loading);
 }
@@ -1129,7 +1262,7 @@ function show_toast(message, ms = 2800)
 function show_error(error)
 {
   console.error(error);
-  show_toast(error.message || String(error), 8000);
+  show_toast((error.name === 'TimeoutError') ? 'The server does not answer.' : error.message || String(error), 8000);
 }
 
 init();

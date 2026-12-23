@@ -115,6 +115,13 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   emptied it, and draw.io saved the last drawing over it. An undo in a JSON file
   no longer brings the text of the file opened before.
 
+- The demo browser keeps your text and keeps your notes apart. What was typed
+  during a refresh, an upload or a rename was dropped, and so was a text when
+  `README.md` was opened after it. Of two notes chosen quickly the wrong one could
+  open, and files went to the note chosen before. A new text file no longer
+  empties one that the page had not listed yet. A saved text keeps its line ends,
+  and one that is not in UTF-8 can only be read there: a save destroyed it.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
