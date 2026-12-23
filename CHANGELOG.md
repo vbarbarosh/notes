@@ -134,6 +134,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   keep their digits, and the text and the columns are there again after a reload.
   A document that is no list opens too, and a mistake in it is marked.
 
+- The JSON Formatter no longer takes a character away while you type, and long
+  numbers come out with all their digits. A text can be dragged onto it.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

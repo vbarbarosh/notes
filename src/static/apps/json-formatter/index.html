@@ -76,6 +76,9 @@
     .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     @media (max-width: 900px) { .panes { grid-template-columns: 1fr; } }
 
+    /* the theme switch stands in the window's corner, clear of the buttons */
+    @media (max-width: 1310px) { .bar { padding-right: 54px; } }
+
     .panel { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; min-height: 42vh; box-shadow: 0 8px 24px var(--shadow); }
     .panel h2 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .4px; }
 
@@ -84,7 +87,7 @@
     pre.output { margin: 0; white-space: pre; }
 
     .status { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
-    .status .err { color: var(--danger); }
+    .status .err { color: var(--danger); overflow-wrap: anywhere; }
     .status .ok { color: var(--ok); }
 
     .opts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -200,8 +203,26 @@
 
     // ========= events =========
     input.addEventListener('input', function(){ updateInputStats(); if (optAuto.checked) scheduleFormat(); });
-    input.addEventListener('dragover', function(e){ e.preventDefault(); });
-    input.addEventListener('drop', function(e){ e.preventDefault(); var f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) readFileAsText(f, function(text){ input.value = text; updateInputStats(); if (optAuto.checked) formatNow(); }); });
+    // A file is read here; a dragged text the browser puts in by itself.
+    input.addEventListener('dragover', function (e) {
+      if (e.dataTransfer.types.includes('Files')) {
+        e.preventDefault();
+      }
+    });
+    input.addEventListener('drop', function (e) {
+      var file = e.dataTransfer.files[0];
+      if (!file) {
+        return;
+      }
+      e.preventDefault();
+      readFileAsText(file, function (text) {
+        input.value = text;
+        updateInputStats();
+        if (optAuto.checked) {
+          formatNow();
+        }
+      });
+    });
 
     indentSel.addEventListener('change', function(){ savePrefs(); if (optAuto.checked) scheduleFormat(); });
     optSort.addEventListener('change', function(){ savePrefs(); if (optAuto.checked) scheduleFormat(); });
@@ -223,15 +244,17 @@
 
     document.addEventListener('keydown', function(e){ if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); formatNow(); } });
 
-    var debounceTimer = null; function scheduleFormat(){ clearTimeout(debounceTimer); debounceTimer = setTimeout(formatNow, 250); }
+    var debounceTimer = null; function scheduleFormat(){ clearTimeout(debounceTimer); debounceTimer = setTimeout(() => formatNow(true), 250); }
 
     // ========= core =========
-    function formatNow(){
+    // While the text is being typed (keepCaret) an error is only told: selecting the
+    // bad character would let the next key replace it.
+    function formatNow(keepCaret){
       showOk(false); showErr('');
       var text = input.value;
       if (!text.trim()) { output.textContent = ''; updateOutputStats(); return; }
       try {
-        var parsed = optTolerant.checked ? parseTolerant(text) : JSON.parse(text);
+        var parsed = optTolerant.checked ? parseTolerant(text) : parseExact(text);
         if (optSort.checked) parsed = sortDeep(parsed);
         var indent = optMin.checked ? 0 : (indentSel.value === 'tab' ? '\t' : Number(indentSel.value));
         var formatted = (optOnePerLine.checked && !optMin.checked) ? stringifyOnePerLine(parsed, indent) : JSON.stringify(parsed, null, indent);
@@ -241,15 +264,33 @@
         showOk(true);
       } catch (err) {
         updateOutputStats();
-        var loc = findErrorPosition(err, text);
-        var msg = err && err.message ? String(err.message) : 'Invalid JSON';
+        // In tolerant mode the place is one in the cleaned text, not in the input.
+        var loc = optTolerant.checked ? null : findErrorPosition(err, text);
+        var msg = err && err.message ? String(err.message).replace(/ at (position \d+( \(line \d+ column \d+\))?|line \d+ column \d+ of the JSON data)/, '') : 'Invalid JSON';
         if (loc) msg += ' (line ' + loc.line + ', col ' + loc.col + ')';
         showErr(msg);
-        if (loc && typeof input.setSelectionRange === 'function') { try { input.setSelectionRange(loc.index, loc.index + 1); input.focus(); } catch(_){} }
+        if (loc && !keepCaret && typeof input.setSelectionRange === 'function') { try { input.setSelectionRange(loc.index, loc.index + 1); input.focus(); } catch(_){} }
       }
     }
 
-    function findErrorPosition(err, text){ try { var m = /position (\d+)/i.exec(err && err.message ? String(err.message) : ''); if (!m) return null; var idx = Number(m[1]); if (!(idx >= 0)) return null; var pre = text.slice(0, idx); var lines = pre.split(/\n/); return { index: idx, line: lines.length, col: lines[lines.length-1].length + 1 }; } catch(_) { return null; } }
+    // Chrome tells the position, Firefox the line and the column, Safari neither.
+    function findErrorPosition(error, text) {
+      var message = String(error && error.message);
+      var position = /position (\d+)/i.exec(message);
+      var place = /line (\d+) column (\d+)/i.exec(message);
+      if (!position && !place) {
+        return null;
+      }
+      var index;
+      if (position) {
+        index = Number(position[1]);
+      }
+      else {
+        index = text.split('\n').slice(0, place[1] - 1).map(v => v + '\n').join('').length + Number(place[2]) - 1;
+      }
+      var lines = text.slice(0, index).split('\n');
+      return {index, line: lines.length, col: lines.at(-1).length + 1};
+    }
 
     function copyOutput(){ var txt = output.textContent || ''; if (!txt) return; if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(txt).then(function(){ flashOk(); }).catch(function(){ fallbackCopy(txt); }); } else fallbackCopy(txt); }
     function fallbackCopy(txt){ var t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); flashOk(); } catch(_){} document.body.removeChild(t); }
@@ -270,12 +311,48 @@
     function savePrefs(){ try { var prefs = { indent: indentSel.value, sort: !!optSort.checked, min: !!optMin.checked, auto: !!optAuto.checked, tolerant: !!optTolerant.checked, unquote: !!optUnquoteKeys.checked, onePerLine: !!optOnePerLine.checked }; localStorage.setItem('jsonfmt:prefs', JSON.stringify(prefs)); } catch(_){} }
     function loadPrefs(){ try { var s = localStorage.getItem('jsonfmt:prefs'); if (!s) return; var p = JSON.parse(s); if (p && typeof p === 'object') { if (p.indent) indentSel.value = String(p.indent); optSort.checked = !!p.sort; optMin.checked = !!p.min; optAuto.checked = p.auto !== false; optTolerant.checked = !!p.tolerant; optUnquoteKeys.checked = !!p.unquote; optOnePerLine.checked = !!p.onePerLine; } } catch(_){} }
 
-    function sortDeep(v){ if (Array.isArray(v)) { var out = new Array(v.length); for (var i=0;i<v.length;i++) out[i] = sortDeep(v[i]); return out; } if (v && typeof v === 'object') { var keys = Object.keys(v).sort(); var obj = {}; for (var k=0;k<keys.length;k++) { var key = keys[k]; obj[key] = sortDeep(v[key]); } return obj; } return v; }
+    function sortDeep(v){ if (Array.isArray(v)) { var out = new Array(v.length); for (var i=0;i<v.length;i++) out[i] = sortDeep(v[i]); return out; } if (v && typeof v === 'object' && !isRawNumber(v)) { var keys = Object.keys(v).sort(); var obj = Object.create(null); for (var k=0;k<keys.length;k++) { var key = keys[k]; obj[key] = sortDeep(v[key]); } return obj; } return v; }
+
+    // JSON.parse reads a number as a double, so a long id or fraction would come out
+    // changed. A number a double cannot hold keeps the text it was written with. To ask
+    // for each number is slow, so it is done only where there may be such a one: of 16
+    // digits or more, with an exponent, or a minus zero.
+    function parseExact(text) {
+      var maybeInexact = /\d[\d.]{15}|\de[-+\d]|-0(?![\d.]*[1-9])/i;
+      if (typeof JSON.rawJSON !== 'function' || !maybeInexact.test(text)) {
+        return JSON.parse(text);
+      }
+      return JSON.parse(text, function (key, value, context) {
+        if (typeof value !== 'number' || decimalDigits(context.source) === decimalDigits(String(value))) {
+          return value;
+        }
+        return JSON.rawJSON(context.source);
+      });
+    }
+
+    function isRawNumber(v) {
+      return typeof JSON.isRawJSON === 'function' && JSON.isRawJSON(v);
+    }
+
+    // '-1.50e3' and '-1500' give the same '-15e2'
+    function decimalDigits(number) {
+      var match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(number);
+      if (!match) {
+        return number; // Infinity, as 1e400 is read
+      }
+      var [, sign, whole, fraction = '', exponent = 0] = match;
+      var digits = (whole + fraction).replace(/^0+/, '');
+      var significant = digits.replace(/0+$/, '');
+      if (!significant) {
+        return sign + '0';
+      }
+      return `${sign}${significant}e${Number(exponent) - fraction.length + digits.length - significant.length}`;
+    }
 
     // =====================
     // Tolerant JSON parsing
     // =====================
-    function parseTolerant(text){ var cleaned = toStrictJson(String(text || '')); return JSON.parse(cleaned); }
+    function parseTolerant(text){ var cleaned = toStrictJson(String(text || '')); return parseExact(cleaned); }
     function _isWS(ch){ var c = ch && ch.charCodeAt ? ch.charCodeAt(0) : 0; return c === 9 || c === 10 || c === 11 || c === 12 || c === 13 || c === 32; }
 
     function toStrictJson(s){
@@ -338,7 +415,7 @@
     // ========= output helpers =========
     function unquoteKeys(s){ var out = ''; var i = 0, n = s.length; var inStr = false, esc = false; while (i < n) { var ch = s[i]; if (inStr) { out += ch; if (esc) { esc = false; } else if (ch === '\\') { esc = true; } else if (ch === '"') { inStr = false; } i++; continue; } if (ch === '"') { var j = i + 1, raw = '', hadEsc = false, e = false; while (j < n) { var c = s[j]; if (e) { raw += c; e = false; hadEsc = true; j++; continue; } if (c === '\\') { raw += c; e = true; j++; continue; } if (c === '"') break; raw += c; j++; } if (j >= n) { out += s.slice(i); break; } var k = j + 1; while (k < n && /\s/.test(s[k])) k++; if (!hadEsc && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) && s[k] === ':') { out += raw + s.slice(j + 1, k + 1); i = k + 1; continue; } out += s.slice(i, j + 1); i = j + 1; continue; } out += ch; i++; } return out; }
 
-    function stringifyOnePerLine(value, space){ var unit = (typeof space === 'number') ? ' '.repeat(space) : (space || ''); function isPlainObject(o){ return o && typeof o === 'object' && !Array.isArray(o); } function addIndent(ind, s){ return ind ? s.replace(/\n/g, '\n' + ind) : s; } function emit(v, level){ var ind = unit.repeat(level); var ind1 = unit.repeat(level + 1); if (Array.isArray(v)) { if (v.length === 0) return '[]'; var allPO = true; for (var i=0;i<v.length;i++){ if (!isPlainObject(v[i])) { allPO = false; break; } } if (allPO) { var lines = new Array(v.length); for (var j=0;j<v.length;j++){ lines[j] = ind1 + jsonInline(v[j]); } return '[\n' + lines.join(',\n') + '\n' + ind + ']'; } var js = JSON.stringify(v, null, unit); if (level>0) js = addIndent(ind, js); return js; } if (isPlainObject(v)){ var jo = JSON.stringify(v, null, unit); if (level>0) jo = addIndent(ind, jo); return jo; } return JSON.stringify(v); } return emit(value, 0); }
+    function stringifyOnePerLine(value, space){ var unit = (typeof space === 'number') ? ' '.repeat(space) : (space || ''); function isPlainObject(o){ return o && typeof o === 'object' && !Array.isArray(o) && !isRawNumber(o); } function addIndent(ind, s){ return ind ? s.replace(/\n/g, '\n' + ind) : s; } function emit(v, level){ var ind = unit.repeat(level); var ind1 = unit.repeat(level + 1); if (Array.isArray(v)) { if (v.length === 0) return '[]'; var allPO = true; for (var i=0;i<v.length;i++){ if (!isPlainObject(v[i])) { allPO = false; break; } } if (allPO) { var lines = new Array(v.length); for (var j=0;j<v.length;j++){ lines[j] = ind1 + jsonInline(v[j]); } return '[\n' + lines.join(',\n') + '\n' + ind + ']'; } var js = JSON.stringify(v, null, unit); if (level>0) js = addIndent(ind, js); return js; } if (isPlainObject(v)){ var jo = JSON.stringify(v, null, unit); if (level>0) jo = addIndent(ind, jo); return jo; } return JSON.stringify(v); } return emit(value, 0); }
 
     function jsonInline(obj){ var s = JSON.stringify(obj); var out = ''; var inStr = false, esc = false; for (var i=0; i<s.length; i++){ var ch = s[i]; if (inStr){ out += ch; if (esc) { esc = false; } else if (ch === '\\') { esc = true; } else if (ch === '"') { inStr = false; } continue; } if (ch === '"') { inStr = true; out += ch; continue; } if (ch === ':' || ch === ','){ out += ch; var next = s[i+1]; if (next !== ' ') out += ' '; continue; } out += ch; } return out; }
 
