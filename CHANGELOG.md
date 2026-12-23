@@ -188,6 +188,13 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The filter `#hearted`, to show or to hide, stays after a reload. With a filter
   on, the list no longer says "No notes match" while the notes are loading.
 
+- Links, pictures, films and sounds in a note's text lead to the note's own files
+  on every page. On the list, `[text](files/doc.txt)` and
+  `<img src="files/photo.jpg">` led nowhere. A picture whose address begins with
+  `data:` or `/` is shown too, and a film is no wider than the text.
+- A link written in HTML opens in a new tab, as the others do. One to a part of
+  the text, such as `#part`, stays on the page.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

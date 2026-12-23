@@ -18,42 +18,13 @@ app.component('markdown', {
         // markdown-it 15 no longer links bare domains (example.com); keep them links
         md.linkify.set({fuzzyLink: true});
 
-        md.use(function (md) {
-            const defaultImage = md.renderer.rules.image || function(tokens, idx, options, env, self) {
-                return self.renderToken(tokens, idx, options);
-            };
-            md.renderer.rules.image = function(tokens, idx, options, env, self) {
-                const token = tokens[idx];
-                let src = token.attrGet('src');
-                if (src && typeof env.prefix === 'string' && !src.startsWith('http')) {
-                    src = env.prefix + src;
-                    token.attrSet('src', src);
-                }
-                token.attrSet('loading', 'lazy');
-                token.attrSet('decoding', 'async');
-                return defaultImage(tokens, idx, options, env, self);
-            };
-
-            const defaultLinkOpen = md.renderer.rules.link_open || function (tokens, idx, options, env, self) {
-                return self.renderToken(tokens, idx, options);
-            };
-            md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
-                const token = tokens[idx];
-                // Add target="_blank"
-                token.attrSet('target', '_blank');
-                // Add rel="noopener noreferrer" for security
-                token.attrSet('rel', 'noopener noreferrer');
-                return defaultLinkOpen(tokens, idx, options, env, self);
-            };
-        });
-
         return {
             md,
         };
     },
     computed: {
         safe_html: function () {
-            const raw = this.md.render(this.value || '', {prefix: this.prefix || ''});
+            const raw = this.md.render(this.value || '');
             const purifier = window.DOMPurify;
             // Fail closed: if the sanitizer has not loaded, never inject raw
             // markup — degrade to escaped plain text instead.
@@ -61,12 +32,13 @@ app.component('markdown', {
                 return escape_html(this.value || '');
             }
             const root = purifier.sanitize(raw, {
-                ADD_ATTR: ['target', 'loading', 'decoding'],
+                ADD_ATTR: ['target'],
                 FORBID_TAGS: ['style', 'form'],
                 FORBID_ATTR: ['srcset'],
                 RETURN_DOM: true,
             });
             markdown_fit_numbers(root);
+            markdown_fix_addresses(root, this.prefix || '');
             return root.innerHTML;
         },
     },
@@ -83,6 +55,32 @@ function markdown_fit_numbers(root)
         if (digits > 2) {
             list.style.paddingLeft = `calc(24px + ${digits - 2}ch)`;
         }
+    }
+}
+
+// Markdown and raw HTML alike. An address without a scheme or a slash in front
+// begins at the folder of the note, whichever page the text is shown on. A link
+// opens beside the page, unless it leads to a part of the text or says itself
+// where to open.
+function markdown_fix_addresses(root, prefix)
+{
+    for (const attr of ['href', 'poster', 'src']) {
+        for (const elem of root.querySelectorAll(`[${attr}]`)) {
+            const url = elem.getAttribute(attr).trim();
+            if (url && !/^(?:[a-z][a-z0-9+.-]*:|[/#])/i.test(url)) {
+                elem.setAttribute(attr, `${prefix}${url}`);
+            }
+        }
+    }
+    for (const link of root.querySelectorAll('a[href]:not([href^="#"])')) {
+        if (!link.hasAttribute('target')) {
+            link.setAttribute('target', '_blank');
+        }
+        link.setAttribute('rel', 'noopener noreferrer');
+    }
+    for (const image of root.querySelectorAll('img')) {
+        image.setAttribute('loading', 'lazy');
+        image.setAttribute('decoding', 'async');
     }
 }
 
@@ -294,8 +292,14 @@ css`
         margin: 18px 0;
     }
 
-    .markdown img {
+    .markdown audio,
+    .markdown img,
+    .markdown video {
         max-width: min(100%, 520px);
+    }
+
+    .markdown img,
+    .markdown video {
         max-height: 520px;
         border-radius: 7px;
         border: 1px solid var(--color-line);
