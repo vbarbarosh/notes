@@ -16,6 +16,7 @@ describe('notes-new', function () {
         emitted = [];
         requests = [];
         page = vm.createContext({
+            NEW_BODY_STORAGE_KEY: 'notes.new_body',
             Vue: {reactive: v => v},
             api_notes_create: v => ask(`make ${JSON.stringify(v.body)}`),
             api_notes_update: v => ask(`text of ${v.note_uid}: ${v.body}`),
@@ -24,11 +25,11 @@ describe('notes-new', function () {
             console: {warn: () => {}},
             do_upload_file: (note_uid, file) => ask(`${file.name} to ${note_uid}`),
             document: {},
+            load_typed: (key, otherwise) => otherwise,
             localStorage: {},
             matchMedia: () => ({matches: true}),
             navigator: {},
             new_note_uids: new Map(),
-            sessionStorage: {getItem: () => null},
         });
         vm.runInContext(fs.readFileSync(`${__dirname}/../utils.js`, 'utf8'), page);
         page.css = function () {};
@@ -69,6 +70,12 @@ describe('notes-new', function () {
     });
     it('hears of a file that is chosen once more', function () {
         assert.equal(choose('one.txt').value, '');
+    });
+    it('shows a text from another place before the one written here', function () {
+        composer.show_body('half a note\n');
+        assert.equal(composer.new_body, 'half a note');
+        composer.show_body('and another');
+        assert.equal(composer.new_body, 'and another\n\nhalf a note');
     });
     it('takes back what the server refused, with what was written since, and sends it under the same name', async function () {
         send('brand new');

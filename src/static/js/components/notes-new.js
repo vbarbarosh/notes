@@ -366,7 +366,7 @@ app.component('notes-new', {
         // Back to the field, together with what was written there since.
         restore: async function ({draft, body, error}) {
             const later_draft = this.draft;
-            this.new_body = [body, this.new_body].filter(v => v.trim()).join('\n\n');
+            this.add_body(body);
             this.draft = draft;
             if (draft.note_uid && (error.response?.status === 404)) {
                 // Its note was deleted, on its card or elsewhere: the files go to a new one.
@@ -380,6 +380,15 @@ app.component('notes-new', {
             }
             this.focus_if_free(); // the text may have been typed on the card, which is gone
             this.notify(`The note was not saved: ${await notes_new_error_text(error)}. It is back in the field.`);
+        },
+        // Before what is written here already.
+        add_body: function (body) {
+            this.new_body = [body, this.new_body].filter(v => v.trim()).join('\n\n');
+        },
+        // A text that has no note begins a new one.
+        show_body: function (body) {
+            this.add_body(body.trimEnd());
+            this.$refs.textarea.focus();
         },
         notify: function (text) {
             clearTimeout(this.notice_timer);

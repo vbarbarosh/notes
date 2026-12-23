@@ -217,7 +217,7 @@ async function note_page(req, res)
         return;
     }
 
-    await html_page_send(res, fs_path_resolve(__dirname, 'static'), fs_path_resolve(__dirname, 'static/note.html'));
+    await html_page_send(res, fs_path_resolve(__dirname, 'static'), fs_path_resolve(__dirname, 'static/note.html'), req.user_uid);
 }
 
 // Pages carry `?v=<mtime>` on their asset references (see html_page_send), so

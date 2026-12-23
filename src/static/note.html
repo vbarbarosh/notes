@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <link href="/favicon.svg" rel="icon" type="image/svg+xml">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <meta name="user-uid" content="">
     <link href="https://unpkg.com/@vbarbarosh/smcss@1.3.0/dist/reset.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.61.0/dist/tabler-icons.min.css" rel="stylesheet">
     <link href="/css/theme.css" rel="stylesheet">
@@ -27,6 +28,7 @@
 <script src="https://unpkg.com/@xterm/xterm@6.0.0/lib/xterm.js"></script>
 <script src="https://unpkg.com/@xterm/addon-fit@0.11.0/lib/addon-fit.js"></script>
 <script src="/js/utils.js"></script>
+<script src="/js/typed-texts.js"></script>
 <script src="/js/apis.js"></script>
 <script src="/js/api-jobs-events.js"></script>
 <script src="/js/in-turn.js"></script>
@@ -56,7 +58,8 @@ const app = Vue.createApp({
                 v-on:remove-file="remove_note_file"
                 v-on:hover-file="hover_file"
                 v-on:play-file="play_file"
-                v-on:upload="upload_files" />
+                v-on:upload="upload_files"
+                ref="card" />
         </div>
 
         <note-jump />
@@ -171,10 +174,36 @@ const app = Vue.createApp({
                 return;
             }
             failures_remove(key);
+            const is_first = !this.notes_asked_at;
             this.notes_asked_at = asked_at;
             this.notes = notes;
             this.note = (this.saved_at > asked_at) ? {...note, body: this.note.body} : note;
             this.ready = true;
+            if (is_first) {
+                this.offer_left_texts();
+            }
+        },
+        take_brought_back: async function () {
+            if (await typed_brought_back) {
+                this.editing_notes = load_editing_notes();
+            }
+        },
+        // What was typed into this note in tabs that are gone.
+        offer_left_texts: async function () {
+            const left = (await typed_find_left()).filter(v => v.note_uid === this.note.uid);
+            for (const text of left) {
+                if (text.body.trim() === this.note.body.trim()) {
+                    typed_take(text).catch(console.warn); // another tab may have done it
+                }
+                else {
+                    typed_offer(text, false, this.show_left_text);
+                }
+            }
+        },
+        show_left_text: async function (text) {
+            await typed_open(text, this.editing_notes);
+            await this.$nextTick();
+            this.$refs.card.focus_editor();
         },
         refresh_jobs: async function () {
             clearTimeout(this.jobs_refresh_timer);
@@ -348,6 +377,7 @@ const app = Vue.createApp({
         await this.refresh_jobs();
     },
     mounted: function () {
+        this.take_brought_back();
         window.addEventListener('pageshow', this.pageshow_window);
         this.end_jobs_events = api_jobs_events(this.schedule_refresh_jobs);
     },

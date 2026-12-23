@@ -47,6 +47,18 @@ describe('express_static_html', function () {
         assert.equal(await response.text(), `<script src="/js/app.js?v=${version}"></script>`);
     });
 
+    it('names the user in a page that has a place for it, when the name is a plain one', async function () {
+        await fs.writeFile(path.join(root, 'mine.html'), '<meta name="user-uid" content=""><p>');
+        assert.equal(await page_for({'X-Auth-User': 'alice_1'}), '<meta name="user-uid" content="alice_1"><p>');
+        assert.equal(await page_for({'X-Auth-User': '"><script>'}), '<meta name="user-uid" content=""><p>');
+        assert.equal(await page_for({}), '<meta name="user-uid" content=""><p>');
+
+        async function page_for(headers) {
+            const response = await fetch(`${base_url}/mine.html`, {headers});
+            return response.text();
+        }
+    });
+
     it('falls through for assets and missing pages', async function () {
         const asset = await fetch(`${base_url}/js/app.js?v=${version}`);
         assert.equal(asset.status, 200);

@@ -30,12 +30,15 @@ describe('failures-panel', function () {
         assert.equal(shown[0].is_retrying, false);
         assert.equal(shown[0].retry, save);
     });
-    it('keeps a failure whose new try throws', async function () {
-        page.failures_add({key: 'save', title: 'Not saved', error: new Error('first'), retry: () => Promise.reject(new Error('second'))});
-        await panel.methods.click_try_again(shown[0]);
-        assert.equal(shown.length, 1);
-        assert.equal(shown[0].reason, 'second');
-        assert.equal(shown[0].is_retrying, false);
+    it('keeps a failure whose new try throws, and the name of its button', async function () {
+        for (const retry_label of [undefined, 'Show']) {
+            page.failures_add({key: 'save', title: 'Not saved', error: new Error('first'), retry: () => Promise.reject(new Error('second')), retry_label});
+            await panel.methods.click_try_again(shown[0]);
+            assert.equal(shown.length, 1);
+            assert.equal(shown[0].reason, 'second');
+            assert.equal(shown[0].is_retrying, false);
+            assert.equal(shown[0].retry_label, retry_label ?? 'Try again');
+        }
     });
     it('shows a failure while it is tried again, and takes it away when that worked', async function () {
         let count;

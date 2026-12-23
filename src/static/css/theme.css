@@ -172,6 +172,13 @@ body {
     content-visibility: auto;
 }
 
+/* Around a note gone to: the way there is measured by the real heights. */
+.note-card-near .markdown,
+.note-card-near .note-images,
+.note-card-near .note-files {
+    content-visibility: visible;
+}
+
 /* The date hangs outside the card: a window without room for it would cut it. */
 @media (max-width: 760px) {
     .note-card .note-calendar {

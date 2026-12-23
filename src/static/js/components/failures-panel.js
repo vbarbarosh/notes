@@ -5,12 +5,12 @@
 const failures_list = Vue.reactive([]);
 let failures_uid_seq = 0;
 
-// `retry`, when there is one, is called by the button Try again. A failure with
-// the key of one shown takes its place.
-function failures_add({key, title, error, retry = null})
+// `retry`, when there is one, is called by the button Try again, which `retry_label`
+// may name otherwise. A failure with the key of one shown takes its place.
+function failures_add({key, title, error, retry = null, retry_label = 'Try again'})
 {
     console.error(error);
-    const failure = {key, title, reason: failure_reason(error), retry, is_retrying: false};
+    const failure = {key, title, reason: failure_reason(error), retry, retry_label, is_retrying: false};
     const shown = failures_list.find(v => v.key === key);
     if (shown) {
         Object.assign(shown, failure);
@@ -72,7 +72,7 @@ app.component('failures-panel', {
                             <div v-bind:title="failure.title" class="failures-panel-title">{{ failure.title }}</div>
                             <div v-bind:title="failure.reason" class="failures-panel-reason">{{ failure.is_retrying ? 'Trying again…' : failure.reason }}</div>
                         </div>
-                        <button v-if="failure.retry" v-on:click="click_try_again(failure)" type="button">Try again</button>
+                        <button v-if="failure.retry" v-on:click="click_try_again(failure)" type="button">{{ failure.retry_label }}</button>
                         <button v-on:click="click_icon_x(failure)" type="button" title="Close"><i class="ti ti-x" aria-hidden="true" /></button>
                     </div>
                 </div>

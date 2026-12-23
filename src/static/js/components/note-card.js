@@ -536,7 +536,10 @@ app.component('note-card', {
         click_h2_edit: async function () {
             this.$emit('edit', this.note);
             await this.$nextTick();
-            this.$refs.textarea.focus();
+            this.focus_editor();
+        },
+        focus_editor: function (options) {
+            this.$refs.textarea?.focus(options);
         },
         click_actions_toggle: function () {
             this.menu_open = !this.menu_open;

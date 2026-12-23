@@ -43,7 +43,7 @@ function express_static_html(static_root)
         }
 
         try {
-            await html_page_send(res, root, file);
+            await html_page_send(res, root, file, req.headers['x-auth-user']);
         }
         catch (error) {
             next(error);

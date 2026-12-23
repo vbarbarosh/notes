@@ -202,6 +202,12 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - When a new note cannot be saved, the field gets back the text you typed last,
   not the first one.
 
+- What you are typing is there again also when the browser itself was ended, as
+  phones do. When its tab does not come back, the next page tells you of the text
+  and shows it. Whoever else signs in in that browser does not see it.
+- A click in the list at the side leads straight to its note. In a long list it
+  ended beside the note, and the page jerked on its way.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

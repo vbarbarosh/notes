@@ -293,6 +293,78 @@ describe('the list of notes', function () {
         page.app.note_create_fail({uid: B, draft: {note_uid: B}, body: 'new'});
         assert.deepEqual(restored, ['new']);
     });
+    it('keeps the text of a new note till the server has it', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        assert.deepEqual(page.app.unsaved_bodies, {new_1: 'new\n'});
+        page.app.remove_note(page.note('new_1'));
+        assert.deepEqual(page.app.unsaved_bodies, {});
+        page.app.note_create_start({uid: 'new_2', body: 'newer'});
+        page.app.note_create_done({uid: 'new_2', note_uid: B, body: 'newer'});
+        assert.deepEqual(page.app.unsaved_bodies, {});
+    });
+    it('offers what was typed in tabs that are gone, and forgets what the server has', async function () {
+        const page = make_page('index');
+        page.left.push(
+            {tab_uid: 'one', at: 1, note_uid: null, body: 'half a note'},
+            {tab_uid: 'one', at: 1, note_uid: A, body: 'first and more'},
+            {tab_uid: 'two', at: 2, note_uid: null, body: 'second'},
+            {tab_uid: 'two', at: 2, note_uid: A, body: 'first'},
+            {tab_uid: 'two', at: 2, note_uid: 'gone', body: 'of a note that is gone'},
+            {tab_uid: 'three', at: 3, note_uid: A, body: 'second'}, // as another note has it
+            {tab_uid: 'four', at: 4, note_uid: A, body: ''},
+            {tab_uid: 'four', at: 4, note_uid: 'gone', body: ''},
+        );
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first', [B]: 'second'}));
+        assert.deepEqual(page.failures(), ['Not saved: “half a note”', 'Not saved: “first and more”', 'Not saved: “of a note that is gone”', 'Not saved: “second”', 'Not saved: a note without text']);
+        assert.deepEqual(page.taken, ['second', 'first', '']);
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first', [B]: 'second'}));
+        assert.equal(page.taken.length, 3); // once for a page
+    });
+    it('shows what was typed in a tab that is gone in its note, or in the field', async function () {
+        const page = make_page('index');
+        const seen = [];
+        page.app.$refs = {
+            composer: {show_body: v => seen.push(`field: ${v}`)},
+            list: {restart: () => seen.push('whole list'), scroll_to: async v => seen.push(v), focus_editor: v => seen.push(`caret: ${v}`)},
+        };
+        page.left.push(
+            {tab_uid: 'one', at: 1, note_uid: null, body: 'half a note'},
+            {tab_uid: 'one', at: 1, note_uid: 'gone', body: 'of a note that is gone'},
+            {tab_uid: 'one', at: 1, note_uid: A, body: 'first and more'},
+            {tab_uid: 'two', at: 2, note_uid: A, body: 'first and less'},
+        );
+        page.app.note_query = 'second';
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first', [B]: 'second'}));
+        await page.retry('Not saved: “half a note”');
+        await page.retry('Not saved: “of a note that is gone”');
+        await page.retry('Not saved: “first and more”');
+        assert.deepEqual(seen, ['field: half a note', 'field: of a note that is gone', 'whole list', A, `caret: ${A}`]);
+        assert.equal(page.app.note_query, '');
+        assert.equal(page.app.editing_notes.get(A).body, 'first and more');
+        await assert.rejects(page.retry('Not saved: “first and less”'), /Another text is open in this note/);
+        assert.deepEqual(page.taken, ['half a note', 'of a note that is gone', 'first and more']);
+    });
+    it('offers the text of an open editor whose note is gone', async function () {
+        const page = make_page('index', {'notes.edited_bodies': JSON.stringify({[A]: 'first and more', [B]: 'second and more', new_1: 'third'})});
+        const shown = [];
+        page.app.$refs = {composer: {show_body: v => shown.push(v)}};
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first', [C]: 'third'}));
+        assert.deepEqual(page.failures(), ['Not saved: “second and more”']);
+        await page.retry('Not saved: “second and more”');
+        assert.deepEqual(shown, ['second and more']);
+        assert.deepEqual(page.app.unsaved_bodies, {[A]: 'first and more'});
+    });
+    it('leaves alone an editor that was just opened', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.app.edit_note(page.note(A));
+        await page.app.offer_left_texts();
+        assert.equal(page.app.editing_notes.has(A), true);
+    });
     it('knows the page of a note when the server has made it', async function () {
         const page = await make_list({});
         page.app.note_create_start({uid: 'new_1', body: 'new'});
@@ -426,6 +498,24 @@ describe('the page of a note', function () {
         await page.answer('GET notes', list({}));
         assert.deepEqual(page.failures(), []);
         assert.equal(page.location.href, '/');
+    });
+    it('offers what was typed into it in tabs that are gone', async function () {
+        const page = make_page('note');
+        const seen = [];
+        page.app.$refs = {card: {focus_editor: () => seen.push('caret')}};
+        page.left.push(
+            {tab_uid: 'one', at: 1, note_uid: null, body: 'half a note'},
+            {tab_uid: 'one', at: 1, note_uid: A, body: 'first and more'},
+            {tab_uid: 'one', at: 1, note_uid: B, body: 'second and more'},
+            {tab_uid: 'two', at: 2, note_uid: A, body: 'first'},
+        );
+        page.app.refresh();
+        await page.answer(`GET ${A}`, note(A, 'first'));
+        await page.answer('GET notes', list({[A]: 'first', [B]: 'second'}));
+        assert.deepEqual([page.failures(), page.taken], [['Not saved: “first and more”'], ['first']]);
+        await page.retry('Not saved: “first and more”');
+        assert.equal(page.app.editing_notes.get(A).body, 'first and more');
+        assert.deepEqual(seen, ['caret']);
     });
     it('shows the notes that link to it', async function () {
         const page = await make_note_page('first', {[B]: `see /r/${A}`});
@@ -569,6 +659,8 @@ function note(uid, text, ...paths)
 function make_page(name, stored = {})
 {
     const failures = new Map();
+    const left = []; // what was typed in tabs that are gone
+    const taken = [];
     const requests = []; // without an answer yet
     let options;
     const page = vm.createContext({
@@ -576,6 +668,10 @@ function make_page(name, stored = {})
         Blob,
         BroadcastChannel: class {
             addEventListener() {
+            }
+            postMessage() {
+            }
+            removeEventListener() {
             }
         },
         URL,
@@ -592,20 +688,28 @@ function make_page(name, stored = {})
             get: (url, more) => request({...more, method: 'get', url}),
             patch: (url, data, more) => request({...more, method: 'patch', url, data}),
         }),
-        console: {error: () => {}},
-        document: {addEventListener: () => {}},
-        failures_add: v => failures.set(v.key, v.title),
+        console: {error: () => {}, warn: () => {}},
+        document: {addEventListener: () => {}, querySelector: () => ({content: ''})},
+        failures_add: v => failures.set(v.key, v),
         failures_remove: v => failures.delete(v),
         fetch: async () => ({type: 'basic'}),
+        history: {},
         localStorage: {getItem: v => stored[v] ?? null, setItem: () => {}},
         navigator: {},
-        sessionStorage: {getItem: () => null, setItem: () => {}},
+        sessionStorage: {getItem: v => stored[v] ?? null, setItem: () => {}},
         window: {addEventListener: () => {}, location: {pathname: `/r/${A}/`}, scrollTo: () => {}},
     });
-    for (const v of ['utils', 'apis', 'in-turn', 'hearts']) {
+    for (const v of ['utils', 'typed-texts', 'apis', 'in-turn', 'hearts']) {
         vm.runInContext(fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8'), page);
     }
     page.scroll_anchor_hold = function () {};
+    page.typed_find_left = async function () {
+        return [...left];
+    };
+    page.typed_take = async function ({body}) {
+        taken.push(body);
+        return body;
+    };
     page.api_jobs_events = function (fn) {
         out.hear_of_jobs = fn;
     };
@@ -613,10 +717,13 @@ function make_page(name, stored = {})
     const app = make_instance(options);
     const out = {
         app,
+        left,
         requests,
+        taken,
         mounted: () => options.mounted.call(app),
         sent: () => requests.map(v => v.what),
-        failures: () => Array.from(failures.values()),
+        failures: () => Array.from(failures.values(), v => v.title),
+        retry: v => Array.from(failures.values()).find(vv => vv.title === v).retry(),
         location: page.window.location,
         // `i`, when several alike wait: 0 for the one that was asked for first.
         answer: async function (what, data = '', i = 0) {
@@ -661,7 +768,7 @@ function make_page(name, stored = {})
 // What Vue makes of a component, without the page.
 function make_instance({data, computed, methods})
 {
-    return new Proxy({...data(), $refs: {}}, {
+    return new Proxy({...data(), $nextTick: async () => {}, $refs: {}}, {
         get: function (values, name, instance) {
             return computed?.[name] ? computed[name].call(instance) : (methods[name]?.bind(instance) ?? values[name]);
         },

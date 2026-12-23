@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <link href="/favicon.svg" rel="icon" type="image/svg+xml">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <meta name="user-uid" content="">
     <link href="https://unpkg.com/@vbarbarosh/smcss@1.3.0/dist/reset.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.61.0/dist/tabler-icons.min.css" rel="stylesheet">
     <link href="css/theme.css" rel="stylesheet">
@@ -28,6 +29,7 @@
 <script src="https://unpkg.com/@xterm/xterm@6.0.0/lib/xterm.js"></script>
 <script src="https://unpkg.com/@xterm/addon-fit@0.11.0/lib/addon-fit.js"></script>
 <script src="js/utils.js"></script>
+<script src="js/typed-texts.js"></script>
 <script src="js/apis.js"></script>
 <script src="js/api-jobs-events.js"></script>
 <script src="js/in-turn.js"></script>
@@ -371,10 +373,15 @@ const app = Vue.createApp({
             }
             return new Set([note.uid, ...note.links.map(v => v.uid), ...note.backlinks.map(v => v.uid)]);
         },
+        // uid → body, the notes the server is still making.
+        bodies_being_made: function () {
+            const notes = this.stored_notes.filter(v => is_note_being_made(v) && !v.is_removed);
+            return Object.fromEntries(notes.map(v => [v.uid, v.body]));
+        },
         // uid → body, what the server does not have yet: being typed, or on its way.
         unsaved_bodies: function () {
             const on_their_way = Array.from(this.saving_notes, v => [v[0], v[1].body]);
-            return {...Object.fromEntries(on_their_way), ...edited_bodies(this.editing_notes)};
+            return {...this.bodies_being_made, ...Object.fromEntries(on_their_way), ...edited_bodies(this.editing_notes)};
         },
         filtered_notes: function () {
             const query = this.note_query.trim().toLowerCase();
@@ -588,12 +595,16 @@ const app = Vue.createApp({
                 return;
             }
             failures_remove(key);
+            const is_first = !this.stored_notes_asked_at;
             this.stored_notes_asked_at = asked_at;
             this.stored_notes = this.merge_notes_from_backend(notes, asked_at);
             this.forget_removals(asked_at);
             this.prune_selected_tags();
             this.prune_link_focus();
             this.refresh_hearts();
+            if (is_first) {
+                this.offer_left_texts();
+            }
         },
         // The list may be older than what was made or saved here since it was asked for.
         merge_notes_from_backend: function (notes, asked_at) {
@@ -755,6 +766,55 @@ const app = Vue.createApp({
             else if (draft.note_uid) { // made for its files, only its text was refused
                 this.remove_note({uid: draft.note_uid, body});
             }
+        },
+        take_brought_back: async function () {
+            if (await typed_brought_back) {
+                this.editing_notes = load_editing_notes();
+                this.$refs.composer.take_kept_body();
+            }
+        },
+        // What was typed and has no editor here: in tabs that are gone, or into a note that is
+        // not on the server. What the server has got meanwhile is forgotten.
+        offer_left_texts: async function () {
+            const left = await typed_find_left();
+            for (const [note_uid, {body, original}] of this.editing_notes) {
+                if (original === undefined) { // from before this page
+                    left.push({tab_uid: null, note_uid, body});
+                }
+            }
+            for (const text of left) {
+                const body = text.body.trim();
+                const note = this.stored_notes.find(v => v.uid === text.note_uid);
+                const is_saved = note ? (note.body.trim() === body) : (!body || this.stored_notes.some(v => v.body.trim() === body));
+                if (is_saved) {
+                    this.take_left_text(text).catch(console.warn); // another tab may have done it
+                }
+                else if (text.tab_uid || !note) {
+                    typed_offer(text, text.note_uid && !note, this.show_left_text);
+                }
+            }
+        },
+        take_left_text: async function (text) {
+            if (text.tab_uid) {
+                return typed_take(text);
+            }
+            this.editing_notes.delete(text.note_uid);
+            return text.body;
+        },
+        show_left_text: async function (text) {
+            const {note_uid} = text;
+            if (!this.stored_notes.some(v => v.uid === note_uid)) {
+                this.$refs.composer.show_body(await this.take_left_text(text));
+                return;
+            }
+            await typed_open(text, this.editing_notes);
+            if (!this.filtered_notes.some(v => v.uid === note_uid)) {
+                this.clear_filters();
+                this.$refs.list?.restart();
+            }
+            await this.$nextTick();
+            await this.select_notes_overview(note_uid);
+            this.$refs.list?.focus_editor(note_uid);
         },
         select_notes_overview: async function (note_uid) {
             await this.$refs.list?.scroll_to(note_uid);
@@ -1082,6 +1142,7 @@ const app = Vue.createApp({
         await this.refresh_jobs();
     },
     mounted: function () {
+        this.take_brought_back();
         document.addEventListener('click', this.close_tag_picker_on_outside_click);
         window.addEventListener('pagehide', this.pagehide_window);
         window.addEventListener('pageshow', this.pageshow_window);
