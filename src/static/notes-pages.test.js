@@ -339,6 +339,20 @@ describe('the corner of the notes pages', function () {
             assert.deepEqual(places, places.toSorted((a, b) => a - b));
         });
     }
+    // A browser keeps a place for as long as it has room there: one that has room always is kept over a player for
+    // good. Of the places after the fifth a browser need not know.
+    for (const name of ['css/theme.css', 'js/components/failures-panel.js']) {
+        it(`has a player or the list at an edge of every place in ${name}`, function () {
+            const text = fs.readFileSync(`${__dirname}/${name}`, 'utf8');
+            const [, list] = text.match(/position-try-fallbacks: ([^;]+);/);
+            const places = list.split(', ');
+            assert.ok(places.length <= 5, list);
+            for (const place of places) {
+                const [, rules] = text.match(new RegExp(`@position-try ${place} \\{([^}]*)\\}`));
+                assert.match(rules, /(?:top|left|right|bottom): [^;]*anchor\(/, place);
+            }
+        });
+    }
 });
 
 async function check_jobs(promise)

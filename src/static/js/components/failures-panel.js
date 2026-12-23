@@ -108,15 +108,17 @@ app.component('failures-panel', {
 
 css`
     /* In the lower left corner when what stands at the right leaves room for it;
-       else above the list of uploads, right of a player at the left edge, above
-       all of them, or over them. */
+       else above the list of uploads, right of a player at the left edge, there
+       above the others, above all of them, or below the player and above the
+       others. Where none has room it stands over them; that must not be a place
+       of its own, and theme.css says why. */
     .failures-panel {
         position: fixed;
         left: 18px;
         right: calc(max(anchor(--mini-player left, 8px), anchor(--youtube-player left, 8px), anchor(--uploads-panel left, 8px)) + 10px);
         bottom: 18px;
         justify-self: start;
-        position-try-fallbacks: --failures-above-uploads, --failures-right-of-player, --failures-above-all, --failures-over-all;
+        position-try-fallbacks: --failures-above-uploads, --failures-right-of-player, --failures-right-above-others, --failures-above-all, --failures-below-player;
         z-index: 1200;
         width: min(460px, calc(100vw - 36px));
         max-height: 60vh;
@@ -130,9 +132,13 @@ css`
         display: none;
     }
 
+    /* A place above something has an upper edge as well: more messages than it has
+       room for go down over what is there, and not out of the window. */
     @position-try --failures-above-uploads {
+        top: 0;
         right: calc(max(anchor(--mini-player left, 8px), anchor(--youtube-player left, 8px)) + 10px);
         bottom: calc(anchor(--uploads-panel top, 8px) + 10px);
+        align-self: end;
     }
 
     @position-try --failures-right-of-player {
@@ -140,13 +146,26 @@ css`
         right: calc(max(anchor(--youtube-player left, 8px), anchor(--uploads-panel left, 8px)) + 10px);
     }
 
-    @position-try --failures-above-all {
-        right: auto;
-        bottom: calc(max(anchor(--mini-player top, 8px), anchor(--youtube-player top, 8px), anchor(--uploads-panel top, 8px)) + 10px);
+    @position-try --failures-right-above-others {
+        top: 0;
+        left: calc(anchor(--mini-player right, 8px) + 10px);
+        right: 18px;
+        bottom: calc(max(anchor(--youtube-player top, 8px), anchor(--uploads-panel top, 8px)) + 10px);
+        align-self: end;
     }
 
-    @position-try --failures-over-all {
+    @position-try --failures-above-all {
+        top: 0;
         right: auto;
+        bottom: calc(max(anchor(--mini-player top, 8px), anchor(--youtube-player top, 8px), anchor(--uploads-panel top, 8px)) + 10px);
+        align-self: end;
+    }
+
+    @position-try --failures-below-player {
+        top: min(calc(anchor(--mini-player bottom, -10px) + 10px), calc(100% - 18px));
+        right: auto;
+        bottom: calc(max(anchor(--youtube-player top, 8px), anchor(--uploads-panel top, 8px)) + 10px);
+        align-self: end;
     }
 
     /* A row opens to its height and closes from it. */

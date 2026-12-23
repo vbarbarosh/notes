@@ -157,8 +157,8 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - The list of uploads no longer lies over the music player and the video, where it
   hid their buttons: wherever there is room it stands above them or beside them.
-  The messages keep clear of all three, and no longer stay over the player once
-  there is room again.
+  The messages keep clear of all three. What found no room, as on a phone with a
+  video open, leaves the player as soon as there is some.
 
 - Any number of notes can be open. At an address without HTTPS, such as
   `http://localhost:3000`, every page kept one of the six connections a browser has

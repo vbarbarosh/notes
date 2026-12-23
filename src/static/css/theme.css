@@ -690,8 +690,9 @@ body {
 /* What opens in the lower right corner stands above the players that came before
    it, but not under the theme button, which would cover the video's own ×; else
    below them, right of them, left of them, above the video alone, or over them.
-   The browser keeps a place for as long as it has room, so one that says no more
-   than "in the corner" would stay over a player that is dragged back there. */
+   The browser keeps a place for as long as it has room, so none may say no more
+   than "in the corner": that has room always, and what stands there would stay
+   over a player for good. */
 .youtube-player,
 .upload-progress-panel {
     position: fixed;
@@ -720,18 +721,31 @@ body {
     bottom: 18px;
 }
 
+/* No place without a video. */
 @position-try --above-video {
     right: anchor(--youtube-player right, 18px);
-    bottom: calc(anchor(--youtube-player top, 8px) + 10px);
+    bottom: calc(anchor(--youtube-player top, 100%) + 10px);
 }
 
-/* Always has room: without it the browser may keep a place outside the window. */
+/* In the corner, over what stands there. It has room only while there is none for a
+   box of `--height` and `--width` above the players (above the video, when one is
+   open) nor left of them: its upper and left edges are far outside the window then,
+   and one of them is past the opposite edge otherwise. */
 @position-try --over-players {
-    top: auto;
+    top: calc(100% - 18px - 100*(var(--height) + 70px - anchor(--youtube-player top, anchor(--mini-player top, 100%))));
+    left: calc(100% - 18px - 100*(var(--width) + 10px - min(anchor(--mini-player left, 100%), anchor(--youtube-player left, 100%))));
     bottom: 18px;
+    justify-self: end;
+}
+
+.upload-progress-panel {
+    --height: 150px;
+    --width: 340px;
 }
 
 .youtube-player {
+    --height: 262px;
+    --width: 382px;
     z-index: 510;
     anchor-name: --youtube-player;
     width: min(380px, calc(100vw - 36px));
