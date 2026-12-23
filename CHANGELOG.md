@@ -160,6 +160,15 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   The messages keep clear of all three, and no longer stay over the player once
   there is room again.
 
+- Any number of notes can be open. At an address without HTTPS, such as
+  `http://localhost:3000`, every page kept one of the six connections a browser has
+  for it: with six tabs open the next one stayed empty and nothing was saved. In
+  Chrome one tab was enough: the sixth note opened one after another came a minute
+  late.
+
+- After a restart of the server the jobs on an open page go on. They stood still
+  until the page was loaded again.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

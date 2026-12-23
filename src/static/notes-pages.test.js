@@ -300,6 +300,11 @@ describe('the corner of the notes pages', function () {
 async function check_jobs(promise)
 {
     const page = await promise;
+    page.mounted();
+    page.hear_of_jobs();
+    await pause();
+    assert.deepEqual(page.sent(), ['GET jobs']);
+    await page.answer('GET jobs', {items: []});
     page.app.refresh_jobs();
     page.app.refresh_jobs();
     await page.answer('GET jobs', {items: [{uid: 'j1', bucket: 'finished'}]}, 1);
@@ -343,7 +348,10 @@ function make_page(name)
     const page = vm.createContext({
         AbortSignal,
         Blob,
-        BroadcastChannel: class {},
+        BroadcastChannel: class {
+            addEventListener() {
+            }
+        },
         URL,
         Vue: {
             createApp: function (value) {
@@ -352,6 +360,7 @@ function make_page(name)
             },
         },
         clearTimeout,
+        setTimeout: setImmediate,
         axios: Object.assign(request, {
             delete: (url, more) => request({...more, method: 'delete', url}),
             get: (url, more) => request({...more, method: 'get', url}),
@@ -371,11 +380,15 @@ function make_page(name)
         vm.runInContext(fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8'), page);
     }
     page.scroll_anchor_hold = function () {};
+    page.api_jobs_events = function (fn) {
+        out.hear_of_jobs = fn;
+    };
     vm.runInContext(fs.readFileSync(`${__dirname}/${name}.html`, 'utf8').match(/<script>\n((?:const NOTE_UID|const app)[^]*?)<\/script>/)[1], page);
     const app = make_instance(options);
     const out = {
         app,
         requests,
+        mounted: () => options.mounted.call(app),
         sent: () => requests.map(v => v.what),
         failures: () => Array.from(failures.values()),
         location: page.window.location,

@@ -129,6 +129,10 @@ async function jobs_events_stream(req, res)
     bind_shutdown_hooks();
     await ensure_jobs_dirs(req);
     await recover_active_jobs(req);
+    // Gone meanwhile, as with a tab seen for a moment: nothing would ever take it away.
+    if (res.destroyed) {
+        return;
+    }
 
     const user_key = jobs_event_user_key(req.user_uid);
     const clients = jobs_events.get(user_key) || new Set();

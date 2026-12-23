@@ -28,6 +28,7 @@
 <script src="https://unpkg.com/@xterm/addon-fit@0.11.0/lib/addon-fit.js"></script>
 <script src="/js/utils.js"></script>
 <script src="/js/apis.js"></script>
+<script src="/js/api-jobs-events.js"></script>
 <script src="/js/in-turn.js"></script>
 <script>
 const NOTE_UID = decodeURIComponent(window.location.pathname.split('/')[2] || '');
@@ -101,8 +102,6 @@ const app = Vue.createApp({
             jobs: [],
             jobs_asked_at: 0,
             jobs_loaded: false,
-            jobs_poll_timer: null,
-            jobs_event_source: null,
             jobs_refresh_timer: null,
             seen_terminal_job_uids: [],
             terminals: false, // whether a terminal can be opened here
@@ -189,26 +188,6 @@ const app = Vue.createApp({
         schedule_refresh_jobs: function () {
             clearTimeout(this.jobs_refresh_timer);
             this.jobs_refresh_timer = setTimeout(this.refresh_jobs, 250);
-        },
-        connect_jobs_events: function () {
-            if (!window.EventSource) {
-                this.jobs_poll_timer = setInterval(this.refresh_jobs, 2500);
-                return;
-            }
-            this.jobs_event_source = new EventSource('/api/v1/jobs/events');
-            this.jobs_event_source.addEventListener('jobs_changed', () => {
-                this.schedule_refresh_jobs();
-            });
-        },
-        disconnect_jobs_events: function () {
-            if (this.jobs_event_source) {
-                this.jobs_event_source.close();
-                this.jobs_event_source = null;
-            }
-            clearInterval(this.jobs_poll_timer);
-            this.jobs_poll_timer = null;
-            clearTimeout(this.jobs_refresh_timer);
-            this.jobs_refresh_timer = null;
         },
         open_tag: function (tag) {
             localStorage.setItem(TAG_FILTER_STORAGE_KEY, JSON.stringify([tag]));
@@ -316,11 +295,12 @@ const app = Vue.createApp({
     },
     mounted: function () {
         window.addEventListener('pageshow', this.pageshow_window);
-        this.connect_jobs_events();
+        this.end_jobs_events = api_jobs_events(this.schedule_refresh_jobs);
     },
     unmounted: function () {
         window.removeEventListener('pageshow', this.pageshow_window);
-        this.disconnect_jobs_events();
+        this.end_jobs_events();
+        clearTimeout(this.jobs_refresh_timer);
     },
 });
 app.mixin({

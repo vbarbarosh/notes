@@ -1,10 +1,13 @@
 const assert = require('assert');
+const child_process = require('child_process');
 const fs = require('fs/promises');
 const http = require('http');
 const jobs_routes = require('./jobs');
 const net = require('net');
 const path = require('path');
 const test_server = require('../helpers/test_server');
+const {mock} = require('node:test');
+const {promisify} = require('util');
 
 const NOTE_UID = '20260718_120000';
 
@@ -39,6 +42,29 @@ describe('jobs routes', function () {
         const uids = await Promise.all(responses.map(v => v.json().then(vv => vv.uid)));
         assert.equal(new Set(uids).size, 3);
         await wait_until_finished(uids);
+    });
+
+    it('keeps no reader of the events who was gone before they began', async function () {
+        // A named pipe in place of a status holds the server where it looks for lost jobs.
+        const pipe = path.join(app.user_dir, 'jobs', 'active', '20260718_120000-held', 'status.json');
+        await fs.mkdir(path.dirname(pipe), {recursive: true});
+        child_process.execFileSync('mkfifo', [pipe]);
+        const heartbeats = mock.method(globalThis, 'setInterval');
+        try {
+            const request = http.get(`${app.base_url}/api/v1/jobs/events`).on('error', () => {});
+            const file = await fs.open(pipe, 'w'); // open once the server reads it
+            request.destroy();
+            while (await promisify(app.server.getConnections).call(app.server)) {
+                await new Promise(setImmediate);
+            }
+            await file.writeFile(JSON.stringify({status: 'running'}));
+            await file.close();
+            await new Promise(v => setTimeout(v, 50));
+            assert.equal(heartbeats.mock.callCount(), 0);
+        }
+        finally {
+            heartbeats.mock.restore();
+        }
     });
 
     // The folder of a job comes here when it is over.

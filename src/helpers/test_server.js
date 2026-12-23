@@ -28,7 +28,7 @@ async function test_server(routes, {user_uid = null} = {})
     });
     const base_url = `http://127.0.0.1:${server.address().port}`;
 
-    return {user_dir, send_json, send_file, close};
+    return {base_url, server, user_dir, send_json, send_file, close};
 
     function send_json(method, url, body) {
         return fetch(`${base_url}${url}`, {

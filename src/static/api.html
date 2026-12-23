@@ -433,6 +433,7 @@
 </style>
 <script src="/js/theme.js"></script>
 <script src="/js/app-fetch.js"></script>
+<script src="/js/api-jobs-events.js"></script>
 </head>
 <body>
 <div class="app">
@@ -622,7 +623,6 @@ const state = {
   activities: [],
   active_pane: 'note',
   active_view: 'playground',
-  event_source: null,
   files: [],
   inspect_tab: 'response',
   jobs: [],
@@ -692,7 +692,7 @@ function init()
 {
   bind_events();
   render_api_reference();
-  connect_job_events();
+  listen_job_events();
   refresh_all();
 }
 
@@ -748,7 +748,6 @@ function bind_events()
     button.addEventListener('click', function () { show_inspect_tab(button.dataset.inspect); });
   });
   window.addEventListener('beforeunload', function () {
-    state.event_source?.close();
     close_terminal();
     revoke_preview();
   });
@@ -1129,6 +1128,14 @@ async function refresh_jobs()
   render_jobs();
 }
 
+// Back in this tab, or after a lost connection: the response looked at stays open.
+async function refresh_jobs_quietly()
+{
+  const response = await app_fetch('/api/v1/jobs');
+  state.jobs = (await response.json()).items;
+  render_jobs();
+}
+
 function note_jobs()
 {
   if (!state.selected_note) {
@@ -1210,23 +1217,24 @@ async function confirm_job(job)
   });
 }
 
-function connect_job_events()
+function listen_job_events()
 {
-  state.event_source?.close();
-  const source = new EventSource('/api/v1/jobs/events');
-  state.event_source = source;
+  let was_connected = false;
   set_live_state('', 'connecting…');
-  source.addEventListener('jobs_connected', function (event) {
+  api_jobs_events(function (event) {
     set_live_state('open', 'job events live');
-    add_event_activity('jobs_connected', event.data);
-  });
-  source.addEventListener('jobs_changed', function (event) {
-    add_event_activity('jobs_changed', event.data);
-    refresh_jobs().catch(show_error);
-  });
-  source.onerror = function () {
+    if (event.type === 'jobs_connected' && was_connected) {
+      refresh_jobs_quietly().catch(show_error);
+      return;
+    }
+    was_connected = true;
+    add_event_activity(event.type, event.data);
+    if (event.type === 'jobs_changed') {
+      refresh_jobs().catch(show_error);
+    }
+  }, function () {
     set_live_state('error', 'events reconnecting');
-  };
+  });
 }
 
 function set_live_state(class_name, label)
