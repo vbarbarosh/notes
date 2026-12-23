@@ -45,6 +45,7 @@ const app = Vue.createApp({
 
             <sticky-head v-bind:hold="(tag_picker_open || composer_held)">
                 <notes-new
+                    ref="composer"
                     v-on:refresh="refresh"
                     v-on:create-start="note_create_start"
                     v-on:create-done="note_create_done"
@@ -263,7 +264,8 @@ const app = Vue.createApp({
             // uid → {body, original, failure_key}, the texts being typed. `original` is
             // the text of the note when its editor was opened.
             editing_notes: load_editing_notes(),
-            // uid → {body, updated_at, saved_at}, the texts on their way to the server.
+            // uid → {body, updated_at, saved_at}, the texts on their way to the server. That
+            // of a note the server is still making waits here for the note.
             saving_notes: new Map(),
             stored_notes: [], // as the server gave them last, and those it is still making
             stored_notes_asked_at: 0,
@@ -300,7 +302,7 @@ const app = Vue.createApp({
         // What is changed here shows at once, and goes again when it could not be saved.
         notes: function () {
             const {saving_notes, removed_notes, removed_files} = this;
-            return this.stored_notes.filter(v => !removed_notes.has(v.uid)).map(note => {
+            return this.stored_notes.filter(v => !v.is_removed && !removed_notes.has(v.uid)).map(note => {
                 const files = (note.files || []).filter(v => !removed_files.has(this.file_removal_key(note.uid, v.path)));
                 return {...note, ...saving_notes.get(note.uid), files};
             });
@@ -598,7 +600,7 @@ const app = Vue.createApp({
             const local_by_uid = new Map(this.stored_notes.map(v => [v.uid, v]));
             const backend_uids = new Set(notes.map(v => v.uid));
             // One that is still being made may be in the list under the name it will get.
-            const nameless_bodies = new Set(this.stored_notes.filter(v => v.pending_create && !v.made_at).map(v => v.body));
+            const nameless_bodies = new Set(this.stored_notes.filter(is_note_being_made).map(v => v.body));
             const merged = notes.filter(v => local_by_uid.has(v.uid) || !nameless_bodies.has(v.body)).map(function (note) {
                 const local = local_by_uid.get(note.uid);
                 if (!local) {
@@ -685,22 +687,23 @@ const app = Vue.createApp({
         reset: function () {
             this.new_body = '';
         },
-        optimistic_note: function ({uid, body, files = [], pending_create = false}) {
+        // `note_uid` is the server's name of the note, once it has one.
+        optimistic_note: function ({uid, note_uid, body, files = [], pending_create = false}) {
             const now = new Date().toISOString();
             return {
                 uid,
                 name: '',
                 body: body.toString().trim() + '\n',
-                prefix: `/r/${uid}/`,
+                prefix: note_uid ? `/r/${note_uid}/` : null,
                 files,
                 created_at: now,
                 updated_at: now,
                 pending_create,
             };
         },
-        note_create_start: function ({uid, body, files = []}) {
+        note_create_start: function ({uid, note_uid, body, files = []}) {
             this.stored_notes = [
-                this.optimistic_note({uid, body, files, pending_create: true}),
+                this.optimistic_note({uid, note_uid, body, files, pending_create: true}),
                 ...this.stored_notes.filter(note => note.uid !== uid),
             ];
             // A note just written is seen at once: filters that hide it are
@@ -713,21 +716,45 @@ const app = Vue.createApp({
         },
         note_create_done: function ({uid, note_uid, body, files = [], pending_create = false}) {
             // The same `key` keeps its card on the page: a text may be typed there already.
-            const note = {...this.optimistic_note({uid: note_uid, body, files, pending_create}), key: uid, made_at: ++this.moment};
+            const note = {...this.optimistic_note({uid: note_uid, note_uid, body, files, pending_create}), key: uid, made_at: ++this.moment};
+            const is_removed = this.stored_notes.find(v => v.uid === uid).is_removed;
             // A list may have brought it already.
             this.stored_notes = this.stored_notes.filter(v => (v.uid === uid) || (v.uid !== note_uid)).map(v => v.uid === uid ? note : v);
             const editor = this.editing_notes.get(uid);
+            const text = this.saving_notes.get(uid);
             if (editor) {
                 this.editing_notes.delete(uid);
                 this.editing_notes.set(note_uid, editor);
+            }
+            if (this.link_focus_uid === uid) {
+                this.link_focus_uid = note_uid;
+            }
+            // What was done to it meanwhile goes to the server now.
+            if (text) {
+                this.saving_notes.delete(uid);
+                this.save_text(note_uid, text.body.trimEnd());
+            }
+            if (is_removed) {
+                this.remove_note(note);
             }
         },
         // The files that were still uploading when their note was sent.
         note_files_done: function ({note_uid, files}) {
             this.change_note(note_uid, v => ({...v, files, pending_create: false, made_at: ++this.moment}));
         },
-        note_create_fail: function ({uid}) {
+        // The field gets the last text back, unless the note was deleted meanwhile.
+        note_create_fail: function ({uid, draft, body, error}) {
+            const text = this.unsaved_bodies[uid]?.trimEnd() ?? body;
+            const is_removed = this.stored_notes.find(v => v.uid === uid).is_removed;
             this.stored_notes = this.stored_notes.filter(note => note.uid !== uid);
+            this.editing_notes.delete(uid);
+            this.saving_notes.delete(uid);
+            if (!is_removed) {
+                this.$refs.composer.restore({draft, body: text, error});
+            }
+            else if (draft.note_uid) { // made for its files, only its text was refused
+                this.remove_note({uid: draft.note_uid, body});
+            }
         },
         select_notes_overview: async function (note_uid) {
             await this.$refs.list?.scroll_to(note_uid);
@@ -854,15 +881,20 @@ const app = Vue.createApp({
         remove_note: async function (note) {
             const key = `remove:${note.uid}`;
             failures_remove(key);
-            this.removed_notes.set(note.uid, Infinity);
             if (this.active_note?.uid === note.uid) {
                 this.active_note = null;
             }
+            if (is_note_being_made(note)) {
+                this.change_note(note.uid, v => ({...v, is_removed: true}));
+                return; // note_create_done() goes on with it
+            }
+            this.removed_notes.set(note.uid, Infinity);
             try {
                 await api_notes_remove({note_uid: note.uid});
                 this.removed_notes.set(note.uid, ++this.moment);
                 failures_remove(this.editing_notes.get(note.uid)?.failure_key);
                 this.editing_notes.delete(note.uid);
+                this.$refs.composer?.forget_files(note.uid);
             }
             catch (error) {
                 this.removed_notes.delete(note.uid);
@@ -871,11 +903,13 @@ const app = Vue.createApp({
         },
         save_note_edit: async function ({uid}) {
             const {body, failure_key} = this.editing_notes.get(uid);
-            const key = `save:${uid}:${body}`;
             this.editing_notes.delete(uid);
-            // What was said of this text, and of the one it was typed over.
+            failures_remove(failure_key); // said of the text this one was typed over
+            await this.save_text(uid, body);
+        },
+        save_text: async function (uid, body) {
+            const key = `save:${uid}:${body}`;
             failures_remove(key);
-            failures_remove(failure_key);
             try {
                 await this.save_note(uid, body);
             }
@@ -890,6 +924,9 @@ const app = Vue.createApp({
         save_note: async function (uid, body) {
             const text = {body: `${body.trim()}\n`, updated_at: new Date().toISOString(), saved_at: ++this.moment};
             this.saving_notes.set(uid, text);
+            if (this.stored_notes.some(v => (v.uid === uid) && is_note_being_made(v))) {
+                return; // note_create_done() goes on with it
+            }
             try {
                 await api_notes_update({note_uid: uid, body});
             }

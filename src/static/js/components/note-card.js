@@ -41,7 +41,10 @@ app.component('note-card', {
              tabindex="-1">
             <h2 class="rel flex-row-c gap5">
                 <note-calendar v-bind:value="note.uid" v-bind:data-u="note.uid" class="abs w64 h64" style="top:-32px;left:-96px;" />
-                <a v-bind:href="note.prefix" class="note-date" title="Open this note">{{ format_note_uid_date(note.uid) }}</a>
+                <a
+                    v-bind:href="note.prefix"
+                    v-bind:class="['note-date', {unsaved: !note.prefix}]"
+                    v-bind:title="(note.prefix ? 'Open this note' : 'Not saved yet')">{{ format_note_uid_date(note.uid) }}</a>
                 <span v-if="note.name" class="note-header-separator">•</span>
                 <span v-if="note.name" class="note-name">{{ note.name }}</span>
                 <div class="note-actions mla">
@@ -333,6 +336,9 @@ app.component('note-card', {
             }
             for (const [key, label, title] of jobs) {
                 out.push({key, label, title, disabled: this.is_job_active(key), run: () => this.start_job(key, title)});
+            }
+            if (!note.prefix) {
+                return out; // no page has it before the server
             }
             if (this.note_has_pdf) {
                 out.push({key: 'pdf', label: 'PDF', title: 'Open PDF app', href: `/pdf.html?note=${note.uid}`, css: 'note-pdf-link'});

@@ -7,6 +7,7 @@ const NOTES_NEW_SESSION_CHECK_MS = 5000;
 const NOTES_NEW_TITLE_BY_KIND = {audio: 'Record a voice', video: 'Record a video', screen: 'Record the screen'};
 
 let notes_new_attachment_uid_seq = 0;
+let notes_new_uid_seq = 0;
 
 app.component('notes-new', {
     emits: ['refresh', 'create-start', 'create-done', 'create-fail', 'files-done', 'hold'],
@@ -233,9 +234,11 @@ app.component('notes-new', {
     methods: {
         // Every file of a draft waits for the same note, however many are
         // attached before the server has answered.
-        ensureNote: async function (draft) {
+        ensureNote: async function (draft, body = '') {
             if (!draft.note_promise) {
-                draft.note_promise = notes_new_note_create(draft);
+                draft.uid ??= notes_new_uid();
+                draft.note_promise = notes_new_note_create(draft, body);
+                new_note_uids.set(draft.uid, draft.note_promise);
             }
             return draft.note_promise;
         },
@@ -275,6 +278,7 @@ app.component('notes-new', {
         upload: function (draft, attachment) {
             if (!attachment.promise || (attachment.state !== 'uploading')) {
                 attachment.state = 'uploading';
+                attachment.item = null;
                 attachment.promise = notes_new_attachment_upload(attachment, () => this.ensureNote(draft));
             }
             return attachment.promise;
@@ -311,30 +315,27 @@ app.component('notes-new', {
             }
             const body = this.new_body;
             const draft = this.draft;
-            const uid = draft.note_uid || `tmp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
             for (const attachment of draft.attachments) {
                 if (attachment.state === 'failed') {
                     this.upload(draft, attachment);
                 }
             }
-            this.$emit("create-start", {uid, body, files: notes_new_files(draft)});
+            const has_no_text = !!draft.note_promise; // made for its files
+            const note_promise = this.ensureNote(draft, body);
+            const uid = draft.note_uid || draft.uid;
+            this.$emit("create-start", {uid, note_uid: draft.note_uid, body, files: notes_new_files(draft)});
             this.sent_drafts.push(draft);
             this.resetAll();
             try {
-                if (draft.note_promise) {
-                    const note_uid = await this.ensureNote(draft);
+                const note_uid = await note_promise;
+                if (has_no_text) {
                     await api_notes_update({note_uid, body});
-                }
-                else {
-                    const note = await api_notes_create({body});
-                    draft.note_uid = notes_new_answer_field(note, 'uid');
                 }
             }
             catch (error) {
                 console.warn(error);
-                this.$emit("create-fail", {uid});
-                this.restore(draft, body);
-                this.notify(`The note was not saved: ${await notes_new_error_text(error)}. It is back in the field.`);
+                this.sent_drafts = this.sent_drafts.filter(v => v !== draft);
+                this.$emit("create-fail", {uid, draft, body, error}); // and the page calls restore()
                 return;
             }
             draft.sent_at = new Date();
@@ -358,15 +359,27 @@ app.component('notes-new', {
         forget_sent: function () {
             this.sent_drafts = this.sent_drafts.filter(v => !v.sent_at || v.attachments.some(vv => vv.state !== 'done'));
         },
+        // The note was deleted: nobody misses a file that does not reach it any more.
+        forget_files: function (note_uid) {
+            this.sent_drafts = this.sent_drafts.filter(v => v.note_uid !== note_uid);
+        },
         // Back to the field, together with what was written there since.
-        restore: function (draft, body) {
+        restore: async function ({draft, body, error}) {
             const later_draft = this.draft;
-            this.sent_drafts = this.sent_drafts.filter(v => v !== draft);
             this.new_body = [body, this.new_body].filter(v => v.trim()).join('\n\n');
             this.draft = draft;
+            if (draft.note_uid && (error.response?.status === 404)) {
+                // Its note was deleted, on its card or elsewhere: the files go to a new one.
+                Object.assign(draft, {note_uid: null, note_promise: null});
+                for (const attachment of draft.attachments) {
+                    this.upload(draft, attachment);
+                }
+            }
             for (const attachment of later_draft.attachments) {
                 this.attach(draft, attachment.file, attachment.recording);
             }
+            this.focus_if_free(); // the text may have been typed on the card, which is gone
+            this.notify(`The note was not saved: ${await notes_new_error_text(error)}. It is back in the field.`);
         },
         notify: function (text) {
             clearTimeout(this.notice_timer);
@@ -590,15 +603,23 @@ app.component('notes-new', {
     },
 });
 
+// `uid` is the page's own name of the note, from when it is asked for; `note_uid` the server's.
 function notes_new_draft()
 {
-    return {note_uid: null, note_promise: null, attachments: [], sent_at: null};
+    return {uid: null, note_uid: null, note_promise: null, attachments: [], sent_at: null};
 }
 
-async function notes_new_note_create(draft)
+// Begins as the server would name the note now: the card shows its date.
+function notes_new_uid()
+{
+    const [day, time] = new Date().toISOString().replace(/[-:]/g, '').split(/[T.]/);
+    return `${day}_${time}_${++notes_new_uid_seq}`;
+}
+
+async function notes_new_note_create(draft, body)
 {
     try {
-        const note = await api_notes_create({body: ""});
+        const note = await api_notes_create({body});
         draft.note_uid = notes_new_answer_field(note, 'uid');
         return draft.note_uid;
     }

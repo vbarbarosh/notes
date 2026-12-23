@@ -31,6 +31,7 @@ describe('note-card', function () {
             failures_add: v => failures.set(v.key, v),
             failures_remove: v => failures.delete(v),
             get_event_files: v => v.files,
+            has_facebook_reel: () => false,
             note_label: () => '“Songs”',
         });
         vm.runInContext(fs.readFileSync(`${__dirname}/note-card.js`, 'utf8'), page);
@@ -98,6 +99,13 @@ describe('note-card', function () {
         card.paste_note({files: ['image.png']});
         assert.deepEqual(told(), []);
         assert.deepEqual(emitted, ['upload image.png']);
+    });
+    it('offers the pages of a note only when the server has made it', function () {
+        card.note = {uid: UID, prefix: null, body: 'https://youtu.be/dQw4w9WgXcQ', files: [{path: 'a.pdf'}], youtube_items: [{}]};
+        const keys = card.note_actions.map(v => v.key);
+        assert.deepEqual(keys, ['youtube-play', 'youtube-thumbnails', 'youtube-mp3', 'youtube-video']);
+        card.note = {...card.note, prefix: `/r/${UID}/`};
+        assert.deepEqual(card.note_actions.map(v => v.key), [...keys, 'pdf', 'fs', 'api']);
     });
     it('hands on what goes wrong in a button chosen from the menu by the keyboard', async function () {
         refusal = new Error('unforeseen');

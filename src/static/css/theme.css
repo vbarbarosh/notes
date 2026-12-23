@@ -253,8 +253,18 @@ body {
     text-decoration: none;
 }
 
-.note-date:hover {
+.note-date[href]:hover {
     text-decoration: underline;
+}
+
+/* Only when it takes a while: a note saved at once does not flicker. */
+.note-date.unsaved {
+    animation: note-date-unsaved .2s .3s both;
+}
+
+@keyframes note-date-unsaved {
+    from { opacity: 1; }
+    to { opacity: .4; }
 }
 
 .note-header-separator {

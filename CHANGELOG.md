@@ -195,6 +195,13 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - A link written in HTML opens in a new tab, as the others do. One to a part of
   the text, such as `#part`, stays on the page.
 
+- A note just written can be changed, deleted, or given files and jobs before the
+  server has it, as on a slow line. A change was refused with "The note is no
+  longer on the server", and a deleted note came back. The date of a note is pale
+  until it is saved.
+- When a new note cannot be saved, the field gets back the text you typed last,
+  not the first one.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

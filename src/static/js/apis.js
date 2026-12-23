@@ -5,6 +5,9 @@ const JOB_CHANGE_TIMEOUT_MS = 30000; // then it is told that the server did not 
 
 // uid of a note → its last change, while that waits for its turn.
 const waiting_note_changes = new Map();
+// The uid a new note has on the page → promise of the one the server gives it. What is sent for
+// the note under the first waits for the second.
+const new_note_uids = new Map();
 let note_keepalive_bytes = 0; // on their way now
 
 // A page that is hidden may be closed next, or be ended by the phone, and never come to its
@@ -95,7 +98,7 @@ async function api_notes_upload_file({note_uid, file, onProgress})
     const items = [];
 
     items.push({name: 'file', body: file, options: file.fullPath});
-    return http_post_multipart(`/api/v1/notes/${note_uid}/files`, items, {
+    return http_post_multipart(`/api/v1/notes/${await server_note_uid(note_uid)}/files`, items, {
         onUploadProgress: onProgress,
     });
 }
@@ -134,7 +137,7 @@ async function api_files_upload_chunk({upload_id, chunk_index, chunk, onProgress
 
 async function api_files_upload_assemble({upload_id, note_uid, overwrite})
 {
-    return http_post_json(`/api/v1/files/upload/${upload_id}/assemble`, {note_uid, overwrite});
+    return http_post_json(`/api/v1/files/upload/${upload_id}/assemble`, {note_uid: await server_note_uid(note_uid), overwrite});
 }
 
 async function api_notes_remove_file({note_uid, filename})
@@ -156,6 +159,11 @@ async function throw_unless_gone(error, load_list, is_it)
     }
 }
 
+async function server_note_uid(note_uid)
+{
+    return new_note_uids.get(note_uid) ?? note_uid;
+}
+
 function api_note_file_url(note_uid, path)
 {
     const encoded_path = String(path).split('/').map(encodeURIComponent).join('/');
@@ -169,7 +177,7 @@ async function api_jobs_list(filters, options)
 
 async function api_jobs_create({job_name, note_uid})
 {
-    return http_post_json(`/api/v1/jobs/${job_name}`, {note_uid}, {timeout: JOB_CHANGE_TIMEOUT_MS});
+    return http_post_json(`/api/v1/jobs/${job_name}`, {note_uid: await server_note_uid(note_uid)}, {timeout: JOB_CHANGE_TIMEOUT_MS});
 }
 
 async function api_jobs_confirm({job_uid})

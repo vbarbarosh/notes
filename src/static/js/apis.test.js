@@ -6,6 +6,41 @@ const UID = '20261201_100000';
 const UID2 = '20261201_100001';
 
 // apis.js is a classic script: its functions become properties of the context.
+describe('what is asked for a note that is still being made', function () {
+    it('waits for the uid that the server gives it', async function () {
+        const requests = [];
+        const page = vm.createContext({
+            document: {addEventListener: () => {}},
+            http_post_json: (url, body) => requests.push(`${url} ${body.note_uid}`),
+            http_post_multipart: v => requests.push(v),
+            window: {addEventListener: () => {}},
+        });
+        vm.runInContext(fs.readFileSync(`${__dirname}/apis.js`, 'utf8'), page);
+        let resolve;
+        vm.runInContext('new_note_uids', page).set('new_1', new Promise(v => resolve = v));
+        ask('new_1');
+        ask(UID2);
+        await pause();
+        assert.deepEqual(requests.splice(0), paths(UID2));
+        resolve(UID);
+        await pause();
+        assert.deepEqual(requests.splice(0), paths(UID));
+        ask('new_1');
+        await pause();
+        assert.deepEqual(requests, paths(UID));
+
+        function ask(note_uid) {
+            page.api_notes_upload_file({note_uid, file: {}});
+            page.api_files_upload_assemble({upload_id: 'x', note_uid});
+            page.api_jobs_create({job_name: 'youtube-mp3', note_uid});
+        }
+
+        function paths(uid) {
+            return [`/api/v1/notes/${uid}/files`, `/api/v1/files/upload/x/assemble ${uid}`, `/api/v1/jobs/youtube-mp3 ${uid}`];
+        }
+    });
+});
+
 describe('the changes of a note', function () {
     let answers;
     let handlers;

@@ -196,6 +196,112 @@ describe('the list of notes', function () {
         await page.answer('GET notes', list({[B]: 'new'}));
         assert.equal(page.shown()[B], 'new + one.txt');
     });
+    it('sends the last text of a new note once the server has made it', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        page.save('new_1', 'second');
+        page.save('new_1', 'third');
+        await pause();
+        assert.deepEqual(page.sent(), []);
+        assert.deepEqual(page.shown(), {new_1: 'third'});
+        page.app.note_create_done({uid: 'new_1', note_uid: B, body: 'new'});
+        await pause();
+        assert.deepEqual(page.sent(), [`PATCH ${B} third`]);
+        assert.deepEqual(page.shown(), {[B]: 'third'});
+        await page.fail(`PATCH ${B} third`);
+        assert.deepEqual(page.shown(), {[B]: 'new'});
+        assert.deepEqual(page.failures(), ['Not saved: “third”']);
+        assert.deepEqual(page.app.unsaved_bodies, {[B]: 'third'}); // back in its editor
+    });
+    it('sends a text at once when its note is made and only files are still on the way', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        page.app.note_create_done({uid: 'new_1', note_uid: B, body: 'new', pending_create: true});
+        page.save(B, 'second');
+        page.app.remove_note(page.note(B));
+        await pause();
+        await page.answer(`PATCH ${B} second`);
+        assert.deepEqual(page.sent(), [`DELETE ${B}`]);
+    });
+    it('keeps what is typed in a new note, and the filter by its links, when the server has made it', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        page.type('new_1', 'typed so far');
+        page.app.filter_links(page.note('new_1'));
+        page.app.note_create_done({uid: 'new_1', note_uid: B, body: 'new'});
+        assert.deepEqual(Array.from(page.app.editing_notes, v => [v[0], v[1].body]), [[B, 'typed so far']]);
+        assert.equal(page.app.link_focus_uid, B);
+    });
+    it('deletes a new note once the server has made it, after its last text', async function () {
+        const page = await make_list({[A]: 'first'});
+        const forgotten = [];
+        page.app.$refs.composer = {forget_files: v => forgotten.push(v)};
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        page.save('new_1', 'second');
+        page.app.remove_note(page.note('new_1'));
+        await pause();
+        assert.deepEqual([page.sent(), page.shown()], [[], {[A]: 'first'}]);
+        page.app.note_create_done({uid: 'new_1', note_uid: B, body: 'new'});
+        assert.deepEqual(page.shown(), {[A]: 'first'});
+        await pause();
+        await page.answer(`PATCH ${B} second`);
+        assert.deepEqual(forgotten, []);
+        await page.answer(`DELETE ${B}`);
+        assert.deepEqual([page.sent(), page.shown(), page.failures()], [[], {[A]: 'first'}, []]);
+        assert.deepEqual(forgotten, [B]);
+    });
+    it('gives the field the last text of a note that the server refuses', async function () {
+        const page = await make_list({});
+        const restored = [];
+        page.app.$refs.composer = {restore: v => restored.push(v.body)};
+        refuse(() => {});
+        refuse(() => page.save('new_1', 'saved'));
+        refuse(function () {
+            page.save('new_1', 'saved');
+            page.type('new_1', 'saved, and typed on');
+        });
+        assert.deepEqual(restored, ['new', 'saved', 'saved, and typed on']);
+        assert.deepEqual([page.shown(), page.app.editing_notes.size, page.app.unsaved_bodies, page.sent()], [{}, 0, {}, []]);
+
+        function refuse(change) {
+            page.app.note_create_start({uid: 'new_1', body: 'new'});
+            change();
+            page.app.note_create_fail({uid: 'new_1', draft: {note_uid: null}, body: 'new', error: new Error('refused')});
+        }
+    });
+    it('gives the field nothing of a deleted note, and leaves none on the server', async function () {
+        const page = await make_list({});
+        page.app.$refs.composer = {restore: () => assert.fail('it was deleted'), forget_files: () => {}};
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        page.app.remove_note(page.note('new_1'));
+        page.app.note_create_fail({uid: 'new_1', draft: {note_uid: null}, body: 'new'});
+        assert.deepEqual([page.shown(), page.sent()], [{}, []]);
+        page.app.note_create_start({uid: B, note_uid: B, body: 'with a file'});
+        page.app.remove_note(page.note(B));
+        page.app.note_create_fail({uid: B, draft: {note_uid: B}, body: 'with a file'});
+        await pause();
+        assert.deepEqual([page.shown(), page.sent()], [{}, [`DELETE ${B}`]]);
+    });
+    it('gives the field the text of a note that was deleted before it was sent', async function () {
+        const page = await make_list({[B]: ''});
+        const restored = [];
+        page.app.$refs.composer = {restore: v => restored.push(v.body), forget_files: () => {}};
+        page.app.remove_note(page.note(B));
+        await pause();
+        page.app.note_create_start({uid: B, note_uid: B, body: 'new'});
+        await page.answer(`DELETE ${B}`);
+        page.app.note_create_fail({uid: B, draft: {note_uid: B}, body: 'new'});
+        assert.deepEqual(restored, ['new']);
+    });
+    it('knows the page of a note when the server has made it', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'new_1', body: 'new'});
+        assert.equal(page.note('new_1').prefix, null);
+        page.app.note_create_done({uid: 'new_1', note_uid: B, body: 'new'});
+        assert.equal(page.note(B).prefix, `/r/${B}/`);
+        page.app.note_create_start({uid: C, note_uid: C, body: 'with a file'}); // made for it before
+        assert.equal(page.note(C).prefix, `/r/${C}/`);
+    });
     it('shows a file added to a note whose text is being typed', async function () {
         const page = await make_list({[A]: 'first'});
         page.type(A, 'typed so far');

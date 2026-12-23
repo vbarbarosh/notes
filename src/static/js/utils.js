@@ -825,6 +825,12 @@ function load_editing_notes()
     return out;
 }
 
+// Shown already, while its text is on the way to the server for the first time.
+function is_note_being_made({pending_create, made_at})
+{
+    return !!pending_create && !made_at;
+}
+
 // uid → body. An editor in which nothing was typed has nothing to keep, unless its
 // text is one that could not be saved.
 function edited_bodies(editing_notes)
