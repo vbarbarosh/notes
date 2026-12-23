@@ -1,0 +1,132 @@
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const UID = '20261201_100000';
+const UID2 = '20261201_100001';
+
+// apis.js is a classic script: its functions become properties of the context.
+describe('the changes of a note', function () {
+    let answers;
+    let handlers;
+    let keepalives;
+    let page;
+    let requests;
+
+    beforeEach(function () {
+        answers = [];
+        handlers = {};
+        keepalives = [];
+        requests = [];
+        page = vm.createContext({
+            Blob,
+            axios: function ({method, url, data, adapter, fetchOptions}) {
+                assert.equal(adapter, 'fetch');
+                assert.equal(fetchOptions.cache, 'no-store');
+                keepalives.push(fetchOptions.keepalive);
+                requests.push([method, data?.body, url.endsWith(UID2) && 'of the second'].filter(Boolean).join(' '));
+                return new Promise(v => answers.push(v));
+            },
+            document: {addEventListener: on_event, visibilityState: 'visible'},
+            http_data: v => v,
+            navigator: {},
+            window: {addEventListener: on_event},
+        });
+        for (const name of ['apis', 'in-turn']) {
+            vm.runInContext(fs.readFileSync(`${__dirname}/${name}.js`, 'utf8'), page);
+        }
+    });
+
+    it('go one after another', async function () {
+        const promises = ['one', 'two'].map(update);
+        await pause();
+        assert.deepEqual(requests, ['PATCH one']);
+        await answer();
+        assert.deepEqual(requests, ['PATCH one', 'PATCH two']);
+        await answer();
+        await Promise.all(promises);
+    });
+    it('are sent when the page is left: the last one that waits, and none later', async function () {
+        const promises = ['one', 'two', 'three'].map(update);
+        await pause();
+        handlers.pagehide();
+        assert.deepEqual(requests, ['PATCH one', 'PATCH three']);
+        await answer();
+        await Promise.all(promises);
+        assert.deepEqual(requests, ['PATCH one', 'PATCH three']);
+    });
+    it('are not sent again when the page is left', async function () {
+        const promise = update('one');
+        await pause();
+        handlers.pagehide();
+        await answer();
+        await promise;
+        handlers.pagehide();
+        assert.deepEqual(requests, ['PATCH one']);
+    });
+    it('go on after the page was brought back', async function () {
+        update('one');
+        update('two');
+        await pause();
+        handlers.pagehide();
+        await answer();
+        update('three');
+        await pause();
+        assert.deepEqual(requests, ['PATCH one', 'PATCH two', 'PATCH three']);
+    });
+    it('are sent when the page is hidden, and again in their turn: it may be closed next, or stay', async function () {
+        update('one');
+        update('two');
+        update('three');
+        await pause();
+        handlers.visibilitychange();
+        assert.deepEqual(requests, ['PATCH one']);
+        page.document.visibilityState = 'hidden';
+        handlers.visibilitychange();
+        assert.deepEqual(requests, ['PATCH one', 'PATCH three']);
+        await answer();
+        assert.deepEqual(requests, ['PATCH one', 'PATCH three', 'PATCH two']);
+    });
+    it('are deletions too: sent when the page is left, but never twice', async function () {
+        update('one');
+        page.api_notes_remove({note_uid: UID});
+        await pause();
+        page.document.visibilityState = 'hidden';
+        handlers.visibilitychange();
+        assert.deepEqual(requests, ['PATCH one']);
+        handlers.pagehide();
+        assert.deepEqual(requests, ['PATCH one', 'DELETE']);
+        await answer();
+        assert.deepEqual(requests, ['PATCH one', 'DELETE']);
+    });
+    it('outlive the page as far as browsers let them: 64 KB of all that is on its way', async function () {
+        const promise = update('я'.repeat(25000));
+        page.api_notes_update({note_uid: UID2, body: 'я'.repeat(6000)});
+        await pause();
+        assert.deepEqual(keepalives, [true, false]);
+        await answer();
+        await promise;
+        update('я'.repeat(25000));
+        await pause();
+        assert.deepEqual(keepalives, [true, false, true]);
+    });
+
+    function on_event(name, fn) {
+        handlers[name] = fn;
+    }
+
+    function update(body) {
+        return page.api_notes_update({note_uid: UID, body});
+    }
+
+    // To the request that waits longest.
+    async function answer() {
+        answers.shift()();
+        await pause();
+    }
+});
+
+function pause()
+{
+    return new Promise(v => setTimeout(v, 1));
+}

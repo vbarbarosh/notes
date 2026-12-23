@@ -6,6 +6,27 @@ const vm = require('vm');
 const page = vm.createContext({AbortSignal, document: {}, fetch: null, localStorage: {}, window: {}});
 vm.runInContext(fs.readFileSync(`${__dirname}/utils.js`, 'utf8'), page);
 
+describe('http_get_json', function () {
+    afterEach(() => delete page.axios);
+
+    it('asks the server whether the answer the browser has kept is still the one', async function () {
+        const calls = [];
+        page.axios = {
+            get: async function (url, options) {
+                calls.push([url, options]);
+                return {headers: {}, data: {uid: 'x'}};
+            },
+        };
+        assert.deepEqual(await page.http_get_json('/a', {timeout: 5}), {uid: 'x'});
+        assert.equal(await page.http_get_utf8('/b').then(v => v.uid), 'x');
+        const options = {adapter: 'fetch', fetchOptions: {cache: 'no-cache'}};
+        assert.deepEqual(calls, [
+            ['/a', {...options, responseType: 'json', timeout: 5}],
+            ['/b', {...options, responseType: 'text'}],
+        ]);
+    });
+});
+
 describe('http_data', function () {
     it('gives what the server answered', async function () {
         const response = {headers: {'content-type': 'application/json; charset=utf-8'}, data: {uid: 'x'}};

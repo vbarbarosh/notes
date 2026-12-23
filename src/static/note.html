@@ -28,6 +28,7 @@
 <script src="https://unpkg.com/@xterm/addon-fit@0.11.0/lib/addon-fit.js"></script>
 <script src="/js/utils.js"></script>
 <script src="/js/apis.js"></script>
+<script src="/js/in-turn.js"></script>
 <script>
 const NOTE_UID = decodeURIComponent(window.location.pathname.split('/')[2] || '');
 
@@ -35,7 +36,7 @@ const app = Vue.createApp({
     template: `
         <div v-if="ready" class="note-page ma max-w600">
             <note-card
-                v-bind:note="note"
+                v-bind:note="decorated_note"
                 v-bind:jobs="jobs"
                 v-bind:terminals="terminals"
                 v-bind:editing="editing_notes"
@@ -87,12 +88,18 @@ const app = Vue.createApp({
         return {
             ready: false,
             note: null,
+            notes: [], // backlinks live in the other notes, so this page needs them all
+            notes_asked_at: 0,
+            save_started_at: 0,
+            saved_at: 0,
+            moment: 0, // counts what is asked for and what is saved, to tell which came first
             // uid → {body, original}, the text being typed, and the one it began with.
             editing_notes: load_editing_notes(),
             mouseover_note_uid: null,
             mouseover_file_path: null,
             youtube_player: null,
             jobs: [],
+            jobs_asked_at: 0,
             jobs_loaded: false,
             jobs_poll_timer: null,
             jobs_event_source: null,
@@ -101,6 +108,20 @@ const app = Vue.createApp({
             terminals: false, // whether a terminal can be opened here
             terminal_job: null,
         };
+    },
+    computed: {
+        decorated_note: function () {
+            const note = this.note;
+            const parsed = parse_note_tags(note.body);
+            const youtube_items = extract_youtube_items(note.body);
+            const decorated = {
+                ...note,
+                display_tags: youtube_items.length ? Array.from(new Set([...parsed.tags, '#youtube'])) : parsed.tags,
+                display_body: parsed.display_body,
+                youtube_items,
+            };
+            return decorate_note_links([decorated, ...this.notes.filter(v => v.uid !== note.uid)])[0];
+        },
     },
     watch: {
         editing_notes: {
@@ -111,34 +132,40 @@ const app = Vue.createApp({
         },
     },
     methods: {
+        // Answers come in any order: an old one never takes the place of a newer one, nor
+        // of the text that was saved since it was asked for.
         refresh: async function () {
             const key = 'refresh';
+            const asked_at = ++this.moment;
             let note;
             let notes;
             try {
                 [note, notes] = await Promise.all([api_notes_fetch(NOTE_UID), api_notes_list().then(v => v.items)]);
             }
             catch (error) {
-                failures_add({key, title: 'The note did not load', error, retry: this.refresh});
+                if (asked_at > this.notes_asked_at) {
+                    failures_add({key, title: 'The note did not load', error, retry: this.refresh});
+                }
+                return;
+            }
+            if (asked_at < this.notes_asked_at) {
                 return;
             }
             failures_remove(key);
-            const parsed = parse_note_tags(note.body);
-            const youtube_items = extract_youtube_items(note.body);
-            const decorated = {
-                ...note,
-                display_tags: youtube_items.length ? Array.from(new Set([...parsed.tags, '#youtube'])) : parsed.tags,
-                display_body: parsed.display_body,
-                youtube_items,
-            };
-            // Backlinks live in the other notes, so this page needs the whole list.
-            this.note = decorate_note_links([decorated, ...notes.filter(v => v.uid !== note.uid)])[0];
+            this.notes_asked_at = asked_at;
+            this.notes = notes;
+            this.note = (this.saved_at > asked_at) ? {...note, body: this.note.body} : note;
             this.ready = true;
         },
         refresh_jobs: async function () {
             clearTimeout(this.jobs_refresh_timer);
             this.jobs_refresh_timer = null;
+            const asked_at = ++this.moment;
             const data = await api_jobs_list();
+            if (asked_at < this.jobs_asked_at) {
+                return;
+            }
+            this.jobs_asked_at = asked_at;
             const items = data.items || [];
             const has_new_terminal_job = this.jobs_loaded && items.some(job => {
                 if (!['finished', 'failed'].includes(job.bucket)) {
@@ -202,14 +229,21 @@ const app = Vue.createApp({
         },
         save_note: async function (uid, body) {
             const key = 'save';
+            const started_at = ++this.moment;
+            this.save_started_at = started_at;
             failures_remove(key);
             try {
                 await api_notes_update({note_uid: uid, body});
             }
             catch (error) {
-                failures_add({key, title: 'The note was not saved', error, retry: () => this.save_note(uid, body)});
+                if (this.save_started_at === started_at) { // no later text is on its way
+                    failures_add({key, title: 'The note was not saved', error, retry: () => this.save_note(uid, body)});
+                }
                 return;
             }
+            // Shown before the list is there: another edit may begin with it.
+            this.saved_at = ++this.moment;
+            this.note = {...this.note, body: `${body.trim()}\n`};
             // What was typed since the click is not saved: the editor stays for it.
             if (this.editing_notes.get(uid)?.body === body) {
                 this.editing_notes.delete(uid);

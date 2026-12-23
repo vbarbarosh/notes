@@ -293,14 +293,18 @@ function urlmod(url, params)
     return tmp_url.toString().replace(/^xxx:\/\/___base___\//, '');
 }
 
+// After the Back button a browser shows the answer it has kept, however old it is: with
+// 'no-cache' it asks the server first whether that has changed.
+const HTTP_GET_OPTIONS = {adapter: 'fetch', fetchOptions: {cache: 'no-cache'}};
+
 function http_get_json(url, options)
 {
-    return http_data(axios.get(url, {responseType: 'json', ...options}));
+    return http_data(axios.get(url, {...HTTP_GET_OPTIONS, responseType: 'json', ...options}));
 }
 
 function http_get_utf8(url, options)
 {
-    return http_data(axios.get(url, {responseType: 'text', ...options}));
+    return http_data(axios.get(url, {...HTTP_GET_OPTIONS, responseType: 'text', ...options}));
 }
 
 function http_post_json(url, body, options)

@@ -3582,7 +3582,7 @@
     const apiBase = `/api/v1/notes/${encodeURIComponent(noteUid)}`;
     let note;
     try {
-      const res = await app_fetch(apiBase);
+      const res = await app_fetch(apiBase, {cache: 'no-cache'});
       if (!res.ok) throw new Error(`Note fetch failed: ${res.status}`);
       note = await res.json();
     } catch (err) {
@@ -3656,7 +3656,7 @@
 
   async function fetchSession(noteUid) {
     try {
-      const res = await app_fetch(noteFileUrl(noteUid, sessionPathFor()));
+      const res = await app_fetch(noteFileUrl(noteUid, sessionPathFor()), {cache: 'no-cache'});
       if (!res.ok) return null;
       return await res.json();
     } catch (e) {

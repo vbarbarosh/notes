@@ -1,3 +1,26 @@
+const NOTE_CHANGE_TIMEOUT_MS = 30000; // one without an answer would hold up all after it
+const NOTE_CHANGE_SLOWEST_BYTES_PER_MS = 10; // on a slow line a long text gets more time
+const NOTE_KEEPALIVE_MAX_BYTES = 60000; // browsers send 64 KB at most for a page that is gone, all requests together
+
+// uid of a note → its last change, while that waits for its turn.
+const waiting_note_changes = new Map();
+let note_keepalive_bytes = 0; // on their way now
+
+// A page that is hidden may be closed next, or be ended by the phone, and never come to its
+// next turn: a text that waits is sent now, and again when its turn comes.
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') {
+        note_changes_send_last(Array.from(waiting_note_changes.values()).filter(v => v.data));
+    }
+});
+
+// Nothing is sent after that: a page brought back by the Back button is older than what the
+// pages after it have saved.
+window.addEventListener('pagehide', function () {
+    note_changes_send_last(Array.from(waiting_note_changes.values()));
+    waiting_note_changes.clear();
+});
+
 async function api_notes_list(filters)
 {
     return http_get_json(urlmod('/api/v1/notes', filters));
@@ -15,12 +38,55 @@ async function api_notes_create({body})
 
 async function api_notes_remove({note_uid})
 {
-    return http_delete(`/api/v1/notes/${note_uid}`);
+    await api_notes_change({note_uid, method: 'DELETE'})
+        .catch(e => throw_unless_gone(e, v => v.uid === note_uid));
 }
 
 async function api_notes_update({note_uid, body})
 {
-    return http_patch_json(`/api/v1/notes/${note_uid}`, {body});
+    return api_notes_change({note_uid, method: 'PATCH', data: {body}});
+}
+
+// The changes of a note go to the server one after another: of two sent at once either may be
+// the first to get there.
+function api_notes_change(change)
+{
+    const {note_uid} = change;
+    waiting_note_changes.set(note_uid, change);
+    return in_turn(`note:${note_uid}`, async function () {
+        if (!waiting_note_changes.has(note_uid)) {
+            return; // the page was closed meanwhile
+        }
+        if (waiting_note_changes.get(note_uid) === change) {
+            waiting_note_changes.delete(note_uid);
+        }
+        await note_change_send(change);
+    });
+}
+
+// It goes on when the page is gone. Past the cache: there Chrome holds up a request behind
+// another one to the same address, and drops it with the page.
+async function note_change_send({note_uid, method, data})
+{
+    const url = `/api/v1/notes/${note_uid}`;
+    const bytes = data ? new Blob([JSON.stringify(data)]).size : 0;
+    const timeout = NOTE_CHANGE_TIMEOUT_MS + bytes/NOTE_CHANGE_SLOWEST_BYTES_PER_MS;
+    const keepalive = (note_keepalive_bytes + bytes <= NOTE_KEEPALIVE_MAX_BYTES);
+    const keepalive_bytes = keepalive ? bytes : 0;
+    note_keepalive_bytes += keepalive_bytes;
+    try {
+        await http_data(axios({method, url, data, timeout, adapter: 'fetch', fetchOptions: {cache: 'no-store', keepalive}}));
+    }
+    finally {
+        note_keepalive_bytes -= keepalive_bytes;
+    }
+}
+
+function note_changes_send_last(changes)
+{
+    for (const change of changes) {
+        note_change_send(change).catch(e => console.warn('Not saved:', e));
+    }
 }
 
 async function api_notes_upload_file({note_uid, file, onProgress})
@@ -72,7 +138,21 @@ async function api_files_upload_assemble({upload_id, note_uid, overwrite})
 
 async function api_notes_remove_file({note_uid, filename})
 {
-    return http_delete(api_note_file_url(note_uid, filename));
+    await http_delete(api_note_file_url(note_uid, filename))
+        .catch(e => throw_unless_gone(e, v => (v.uid === note_uid) && v.files.some(vv => vv.path === filename)));
+}
+
+// What is gone already is deleted, as was asked: another device was the first, or the answer to
+// an earlier try was lost. The list tells: a proxy that does not find the server says 404 too.
+async function throw_unless_gone(error, is_it)
+{
+    if (error.response?.status !== 404) {
+        throw error;
+    }
+    const is_there = await api_notes_list().then(v => v.items.some(is_it), () => true);
+    if (is_there) {
+        throw error;
+    }
 }
 
 function api_note_file_url(note_uid, path)

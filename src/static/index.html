@@ -262,9 +262,17 @@ const app = Vue.createApp({
             // uid → {body, original, failure_key}, the texts being typed. `original` is
             // the text of the note when its editor was opened.
             editing_notes: load_editing_notes(),
+            // uid → {body, updated_at, saved_at}, the texts on their way to the server.
+            saving_notes: new Map(),
+            stored_notes: [], // as the server gave them last, and those it is still making
+            stored_notes_asked_at: 0,
+            // What was deleted here → when the server had done it, Infinity until then:
+            // notes by their uid, files by `file_removal_key`.
+            removed_notes: new Map(),
+            removed_files: new Map(),
+            moment: 0, // counts what is asked for and what is changed, to tell which came first
             mouseover_note_uid: null,
             mouseover_file_path: null,
-            notes: [],
             selected_tags: load_selected_tags(),
             excluded_tags: load_excluded_tags(),
             tag_picker_open: false,
@@ -276,6 +284,7 @@ const app = Vue.createApp({
             link_focus_uid: load_link_focus_uid(),
             youtube_player: null,
             jobs: [],
+            jobs_asked_at: 0,
             jobs_loaded: false,
             jobs_poll_timer: null,
             jobs_event_source: null,
@@ -283,14 +292,20 @@ const app = Vue.createApp({
             seen_terminal_job_uids: [],
             terminals: false, // whether a terminal can be opened here
             terminal_job: null,
-            pending_note_removals: [],
-            pending_file_removals: [],
             stored_hearts: {}, // by the uid of the note, as the note held them last
             loaded_hearts: {}, // the same, not shown yet
             unsaved_hearts: [], // given here, on their way to their notes
         };
     },
     computed: {
+        // What is changed here shows at once, and goes again when it could not be saved.
+        notes: function () {
+            const {saving_notes, removed_notes, removed_files} = this;
+            return this.stored_notes.filter(v => !removed_notes.has(v.uid)).map(note => {
+                const files = (note.files || []).filter(v => !removed_files.has(this.file_removal_key(note.uid, v.path)));
+                return {...note, ...saving_notes.get(note.uid), files};
+            });
+        },
         // A heart shows at once, and goes again when it could not be saved.
         notes_hearts: function () {
             const out = {...this.stored_hearts};
@@ -357,7 +372,7 @@ const app = Vue.createApp({
         },
         // uid → body, what the server does not have yet: being typed, or on its way.
         unsaved_bodies: function () {
-            const on_their_way = this.notes.filter(v => v.pending_update_revision).map(v => [v.uid, v.body]);
+            const on_their_way = Array.from(this.saving_notes, v => [v[0], v[1].body]);
             return {...Object.fromEntries(on_their_way), ...edited_bodies(this.editing_notes)};
         },
         filtered_notes: function () {
@@ -549,67 +564,85 @@ const app = Vue.createApp({
             }
             return false;
         },
+        // Answers come in any order: an old list never takes the place of a newer one.
         refresh: async function () {
             const key = 'refresh';
+            const asked_at = ++this.moment;
             let notes;
             try {
                 notes = await api_notes_list().then(v => v.items);
             }
             catch (error) {
-                failures_add({key, title: 'The notes did not load', error, retry: this.refresh});
+                if (asked_at > this.stored_notes_asked_at) {
+                    failures_add({key, title: 'The notes did not load', error, retry: this.refresh});
+                }
+                return;
+            }
+            if (asked_at < this.stored_notes_asked_at) {
                 return;
             }
             failures_remove(key);
-            this.notes = this.merge_notes_from_backend(notes);
+            this.stored_notes_asked_at = asked_at;
+            this.stored_notes = this.merge_notes_from_backend(notes, asked_at);
+            this.forget_removals(asked_at);
             this.prune_selected_tags();
             this.prune_link_focus();
             this.refresh_hearts();
         },
-        merge_notes_from_backend: function (notes) {
-            const local_by_uid = new Map(this.notes.map(note => [note.uid, note]));
-            const pending_removals = new Set(this.pending_note_removals);
-            notes = notes
-                .filter(note => !pending_removals.has(note.uid))
-                .map(note => this.note_without_pending_file_removals(note));
-            const backend_uids = new Set(notes.map(note => note.uid));
-            const pending = this.notes.filter(note => {
-                return !backend_uids.has(note.uid) && note.pending_create;
-            });
-            const merged = notes.map(note => {
+        // The list may be older than what was made or saved here since it was asked for.
+        merge_notes_from_backend: function (notes, asked_at) {
+            const local_by_uid = new Map(this.stored_notes.map(v => [v.uid, v]));
+            const backend_uids = new Set(notes.map(v => v.uid));
+            // One that is still being made may be in the list under the name it will get.
+            const nameless_bodies = new Set(this.stored_notes.filter(v => v.pending_create && !v.made_at).map(v => v.body));
+            const merged = notes.filter(v => local_by_uid.has(v.uid) || !nameless_bodies.has(v.body)).map(function (note) {
                 const local = local_by_uid.get(note.uid);
                 if (!local) {
                     return note;
                 }
-                if (local.pending_update_revision || local.pending_create || this.editing_notes.has(note.uid)) {
-                    return this.note_without_pending_file_removals(local);
+                if (is_new(local)) {
+                    return local;
                 }
-                return note;
+                const {key, body, updated_at, saved_at} = local;
+                return (saved_at > asked_at) ? {...note, key, body, updated_at, saved_at} : {...note, key};
             });
-            const out = [...pending, ...merged];
+            const out = [...this.stored_notes.filter(v => is_new(v) && !backend_uids.has(v.uid)), ...merged];
             // A note being edited stays where it is, even when another device has
             // removed it: the text typed into it is nowhere else.
-            for (const [i, note] of this.notes.entries()) {
-                if (this.editing_notes.has(note.uid) && !note.pending_create && !backend_uids.has(note.uid)) {
+            for (const [i, note] of this.stored_notes.entries()) {
+                const is_text_here = this.editing_notes.has(note.uid) || this.saving_notes.has(note.uid);
+                if (is_text_here && !is_new(note) && !backend_uids.has(note.uid)) {
                     out.splice(i, 0, note);
                 }
             }
             return out;
+
+            function is_new(note) {
+                return note.pending_create || (note.made_at > asked_at);
+            }
         },
         file_removal_key: function (note_uid, path) {
             return JSON.stringify([note_uid, path]);
         },
-        note_without_pending_file_removals: function (note) {
-            const pending = new Set(this.pending_file_removals);
-            const files = (note.files || []).filter(file => !pending.has(this.file_removal_key(note.uid, file.path)));
-            if (files.length === (note.files || []).length) {
-                return note;
+        // What a list still has though it was asked for after the removal is there again.
+        forget_removals: function (asked_at) {
+            for (const removals of [this.removed_notes, this.removed_files]) {
+                for (const [key, removed_at] of removals) {
+                    if (removed_at < asked_at) {
+                        removals.delete(key);
+                    }
+                }
             }
-            return {...note, files};
         },
         refresh_jobs: async function () {
             clearTimeout(this.jobs_refresh_timer);
             this.jobs_refresh_timer = null;
+            const asked_at = ++this.moment;
             const data = await api_jobs_list();
+            if (asked_at < this.jobs_asked_at) {
+                return;
+            }
+            this.jobs_asked_at = asked_at;
             const items = data.items || [];
             const has_new_terminal_job = this.jobs_loaded && items.some(job => {
                 if (!['finished', 'failed'].includes(job.bucket)) {
@@ -671,9 +704,9 @@ const app = Vue.createApp({
             };
         },
         note_create_start: function ({uid, body, files = []}) {
-            this.notes = [
+            this.stored_notes = [
                 this.optimistic_note({uid, body, files, pending_create: true}),
-                ...this.notes.filter(note => note.uid !== uid),
+                ...this.stored_notes.filter(note => note.uid !== uid),
             ];
             // A note just written is seen at once: filters that hide it are
             // cleared, and the whole list is shown from its top.
@@ -685,8 +718,9 @@ const app = Vue.createApp({
         },
         note_create_done: function ({uid, note_uid, body, files = [], pending_create = false}) {
             // The same `key` keeps its card on the page: a text may be typed there already.
-            const note = {...this.optimistic_note({uid: note_uid, body, files, pending_create}), key: uid};
-            this.notes = this.notes.map(v => v.uid === uid ? note : v);
+            const note = {...this.optimistic_note({uid: note_uid, body, files, pending_create}), key: uid, made_at: ++this.moment};
+            // A list may have brought it already.
+            this.stored_notes = this.stored_notes.filter(v => (v.uid === uid) || (v.uid !== note_uid)).map(v => v.uid === uid ? note : v);
             const editor = this.editing_notes.get(uid);
             if (editor) {
                 this.editing_notes.delete(uid);
@@ -695,10 +729,10 @@ const app = Vue.createApp({
         },
         // The files that were still uploading when their note was sent.
         note_files_done: function ({note_uid, files}) {
-            this.notes = this.notes.map(v => v.uid === note_uid ? {...v, files, pending_create: false} : v);
+            this.change_note(note_uid, v => ({...v, files, pending_create: false, made_at: ++this.moment}));
         },
         note_create_fail: function ({uid}) {
-            this.notes = this.notes.filter(note => note.uid !== uid);
+            this.stored_notes = this.stored_notes.filter(note => note.uid !== uid);
         },
         select_notes_overview: async function (note_uid) {
             await this.$refs.list?.scroll_to(note_uid);
@@ -820,34 +854,23 @@ const app = Vue.createApp({
         },
         // Replaces the note with what `fn` makes of it.
         change_note: function (uid, fn) {
-            this.notes = this.notes.map(v => v.uid === uid ? fn(v) : v);
+            this.stored_notes = this.stored_notes.map(v => v.uid === uid ? fn(v) : v);
         },
         remove_note: async function (note) {
             const key = `remove:${note.uid}`;
             failures_remove(key);
-            const index = this.notes.findIndex(v => v.uid === note.uid);
-            const removed = this.notes[index];
-            if (!this.pending_note_removals.includes(note.uid)) {
-                this.pending_note_removals = [...this.pending_note_removals, note.uid];
-            }
-            this.notes = this.notes.filter(v => v.uid !== note.uid);
+            this.removed_notes.set(note.uid, Infinity);
             if (this.active_note?.uid === note.uid) {
                 this.active_note = null;
             }
             try {
                 await api_notes_remove({note_uid: note.uid});
+                this.removed_notes.set(note.uid, ++this.moment);
+                failures_remove(this.editing_notes.get(note.uid)?.failure_key);
                 this.editing_notes.delete(note.uid);
-                this.pending_note_removals = this.pending_note_removals.filter(uid => uid !== note.uid);
             }
             catch (error) {
-                this.pending_note_removals = this.pending_note_removals.filter(uid => uid !== note.uid);
-                if (removed) {
-                    this.notes = [
-                        ...this.notes.slice(0, index),
-                        removed,
-                        ...this.notes.slice(index),
-                    ];
-                }
+                this.removed_notes.delete(note.uid);
                 failures_add({key, title: `Not deleted: ${note_label(note.body)}`, error, retry: () => this.remove_note(note)});
             }
         },
@@ -869,31 +892,27 @@ const app = Vue.createApp({
                 this.editing_notes.get(uid).failure_key = key;
             }
         },
-        // The text is shown at once. `saved` is what the server has meanwhile.
         save_note: async function (uid, body) {
-            const revision = `update_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-            const updated = {body: `${body.trim()}\n`, updated_at: new Date().toISOString()};
-            this.change_note(uid, function (note) {
-                const saved = note.saved || {body: note.body, updated_at: note.updated_at};
-                return {...note, ...updated, saved, pending_update_revision: revision};
-            });
+            const text = {body: `${body.trim()}\n`, updated_at: new Date().toISOString(), saved_at: ++this.moment};
+            this.saving_notes.set(uid, text);
             try {
                 await api_notes_update({note_uid: uid, body});
             }
             catch (error) {
-                const note = this.notes.find(v => v.uid === uid);
-                if (note && (note.pending_update_revision !== revision)) {
+                if (!this.is_last_text(uid, text)) {
                     return; // a later text of this note is on its way
                 }
                 scroll_anchor_hold();
-                this.change_note(uid, function ({saved, pending_update_revision, ...stored}) {
-                    return {...stored, ...saved};
-                });
+                this.saving_notes.delete(uid);
                 throw error;
             }
-            this.change_note(uid, function ({saved, pending_update_revision, ...note}) {
-                return pending_update_revision === revision ? note : {...note, pending_update_revision, saved: updated};
-            });
+            if (!this.saving_notes.has(uid)) {
+                return; // the page was left meanwhile
+            }
+            if (this.is_last_text(uid, text)) {
+                this.saving_notes.delete(uid);
+            }
+            this.change_note(uid, v => ({...v, ...text, saved_at: ++this.moment}));
             // Tried again from the message, with the same text still in the editor.
             const editor = this.editing_notes.get(uid);
             if (editor?.failure_key && (editor.body === body)) {
@@ -901,10 +920,15 @@ const app = Vue.createApp({
                 this.editing_notes.delete(uid);
             }
         },
+        // Whether no later text of this note is on its way.
+        is_last_text: function (uid, {saved_at}) {
+            return this.saving_notes.get(uid)?.saved_at === saved_at;
+        },
         // Brought back from the browser's memory by the Back button, the page is older
         // than what was typed and saved on the pages after it.
         pageshow_window: function (event) {
             if (event.persisted) {
+                this.saving_notes.clear(); // the list tells what became of them
                 this.editing_notes = load_editing_notes();
                 this.refresh();
             }
@@ -916,20 +940,7 @@ const app = Vue.createApp({
             const key = this.file_removal_key(note.uid, file.path);
             const failure_key = `remove:${key}`;
             failures_remove(failure_key);
-            const note_index = this.notes.findIndex(v => v.uid === note.uid);
-            const current = this.notes[note_index];
-            const file_index = (current?.files || []).findIndex(v => v.path === file.path);
-            const removed = file_index === -1 ? null : current.files[file_index];
-
-            if (!this.pending_file_removals.includes(key)) {
-                this.pending_file_removals = [...this.pending_file_removals, key];
-            }
-            this.notes = this.notes.map(function (v) {
-                if (v.uid !== note.uid) {
-                    return v;
-                }
-                return {...v, files: (v.files || []).filter(item => item.path !== file.path)};
-            });
+            this.removed_files.set(key, Infinity);
             if (this.mouseover_note_uid === note.uid && this.mouseover_file_path === file.path) {
                 this.mouseover_note_uid = null;
                 this.mouseover_file_path = null;
@@ -937,25 +948,10 @@ const app = Vue.createApp({
 
             try {
                 await api_notes_remove_file({note_uid: note.uid, filename: file.path});
-                this.pending_file_removals = this.pending_file_removals.filter(value => value !== key);
+                this.removed_files.set(key, ++this.moment);
             }
             catch (error) {
-                this.pending_file_removals = this.pending_file_removals.filter(value => value !== key);
-                if (removed && this.notes.some(v => v.uid === note.uid)) {
-                    this.notes = this.notes.map(function (v) {
-                        if (v.uid !== note.uid || v.files.some(item => item.path === removed.path)) {
-                            return v;
-                        }
-                        return {
-                            ...v,
-                            files: [
-                                ...v.files.slice(0, file_index),
-                                removed,
-                                ...v.files.slice(file_index),
-                            ],
-                        };
-                    });
-                }
+                this.removed_files.delete(key);
                 failures_add({key: failure_key, title: `Not deleted: ${file.path}`, error, retry: () => this.remove_note_file(note, file)});
             }
         },

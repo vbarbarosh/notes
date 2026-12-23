@@ -137,6 +137,15 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The JSON Formatter no longer takes a character away while you type, and long
   numbers come out with all their digits. A text can be dragged onto it.
 
+- Of two edits saved one right after the other the later one is kept, even when
+  the page is closed at once. A deleted note, a deleted file or an old text no
+  longer comes back for a moment, nor does what another device had deleted already.
+
+- After the Back button the notes are shown as they are now, not as they were
+  when you left.
+
+- A picture pasted into a note while its text is being edited is shown at once.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

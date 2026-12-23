@@ -1,0 +1,422 @@
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+// index.html and note.html with a network that answers when the test says so: what is changed quickly, one after
+// another, and the lists that were asked for before and are answered after. Vue and axios are made up here.
+
+const A = '20210501_000001';
+const B = '20210501_000002';
+
+describe('the list of notes', function () {
+    it('sends the texts of a note one after another, and shows the last one', async function () {
+        const page = await make_list({[A]: 'first', [B]: 'other'});
+        page.save(A, 'second');
+        page.save(A, 'third');
+        page.save(B, 'of another note');
+        await pause();
+        assert.deepEqual(page.sent(), [`PATCH ${A} second`, `PATCH ${B} of another note`]);
+        await page.answer(`PATCH ${A} second`);
+        assert.deepEqual(page.sent(), [`PATCH ${B} of another note`, `PATCH ${A} third`]);
+        assert.equal(page.shown()[A], 'third');
+        await page.answer(`PATCH ${A} third`);
+        assert.equal(page.shown()[A], 'third');
+        assert.deepEqual(page.failures(), []);
+    });
+    it('gives a text the time it needs, and no more', async function () {
+        const page = await make_list({[A]: 'first', [B]: 'other'});
+        page.save(A, 'x'.repeat(100000));
+        page.save(B, 'x');
+        await pause();
+        assert.deepEqual(page.requests.map(v => Math.round(v.timeout/1000)), [40, 30]);
+    });
+    it('goes on to the next text when one had no answer, and tells only of the last', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.save(A, 'second');
+        page.save(A, 'third');
+        await pause();
+        await page.fail(`PATCH ${A} second`);
+        assert.equal(page.shown()[A], 'third');
+        assert.deepEqual(page.failures(), []);
+        await page.fail(`PATCH ${A} third`);
+        assert.equal(page.shown()[A], 'first');
+        assert.deepEqual(page.failures(), ['Not saved: “third”']);
+        assert.equal(page.app.editing_notes.get(A).body, 'third');
+    });
+    it('shows what was stored when the last of two texts was not', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.save(A, 'second');
+        page.save(A, 'third');
+        await pause();
+        await page.answer(`PATCH ${A} second`);
+        await page.fail(`PATCH ${A} third`);
+        assert.equal(page.shown()[A], 'second');
+    });
+    it('keeps a text saved since a list was asked for, and takes the next list as it is', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.app.refresh();
+        page.save(A, 'second');
+        await pause();
+        await page.answer(`PATCH ${A} second`);
+        await page.answer('GET notes', list({[A]: 'first'}));
+        assert.equal(page.shown()[A], 'second');
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'from the phone'}));
+        assert.equal(page.shown()[A], 'from the phone');
+    });
+    it('brings back no note that was deleted since the list was asked for', async function () {
+        const page = await make_list({[A]: 'first', [B]: 'other'});
+        page.app.refresh();
+        page.app.remove_note(page.note(A));
+        assert.deepEqual(Object.keys(page.shown()), [B]);
+        await pause();
+        await page.answer(`DELETE ${A}`);
+        await page.answer('GET notes', list({[A]: 'first', [B]: 'other'}));
+        assert.deepEqual(Object.keys(page.shown()), [B]);
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'taken from the trash', [B]: 'other'}));
+        assert.equal(page.shown()[A], 'taken from the trash');
+    });
+    it('brings back no file that was deleted since the list was asked for', async function () {
+        const page = await make_list({[A]: ['first', 'one.txt', 'two.txt']});
+        page.app.refresh();
+        page.app.remove_note_file(page.note(A), {path: 'one.txt'});
+        assert.equal(page.shown()[A], 'first + two.txt');
+        await pause();
+        await page.answer(`DELETE ${A}/files/one.txt`);
+        await page.answer('GET notes', list({[A]: ['first', 'one.txt', 'two.txt']}));
+        assert.equal(page.shown()[A], 'first + two.txt');
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: ['first', 'one.txt', 'two.txt']}));
+        assert.equal(page.shown()[A], 'first + one.txt, two.txt');
+    });
+    it('shows what could not be deleted where it was', async function () {
+        const page = await make_list({[A]: ['first', 'one.txt', 'two.txt'], [B]: 'other'});
+        const before = JSON.stringify(page.shown());
+        page.app.remove_note_file(page.note(A), {path: 'one.txt'});
+        page.app.remove_note(page.note(A));
+        await pause();
+        await page.fail(`DELETE ${A}`);
+        await page.fail(`DELETE ${A}/files/one.txt`);
+        assert.equal(JSON.stringify(page.shown()), before);
+        assert.deepEqual(page.failures(), ['Not deleted: “first”', 'Not deleted: one.txt']);
+    });
+    it('deletes a note after its text was saved, and says nothing more of that text', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.save(A, 'second');
+        page.app.remove_note(page.note(A));
+        await pause();
+        assert.deepEqual(page.sent(), [`PATCH ${A} second`]);
+        await page.fail(`PATCH ${A} second`);
+        assert.deepEqual(page.failures(), ['Not saved: “second”']);
+        await page.answer(`DELETE ${A}`);
+        assert.deepEqual(page.failures(), []);
+        assert.equal(page.app.editing_notes.size, 0);
+        assert.deepEqual(page.shown(), {});
+    });
+    it('takes a note and a file that are gone already for deleted', async function () {
+        const page = await make_list({[A]: ['first', 'one.txt', 'two.txt'], [B]: 'other'});
+        page.app.remove_note_file(page.note(A), {path: 'one.txt'});
+        await page.fail(`DELETE ${A}/files/one.txt`, 404);
+        await page.answer('GET notes', list({[A]: ['first', 'two.txt'], [B]: 'other'}));
+        page.app.remove_note(page.note(B));
+        await pause();
+        await page.fail(`DELETE ${B}`, 404);
+        await page.answer('GET notes', list({[A]: ['first', 'two.txt']}));
+        assert.deepEqual(page.failures(), []);
+        assert.deepEqual(page.shown(), {[A]: 'first + two.txt'});
+    });
+    it('believes a 404 only when the list says the same: a proxy without its server gives one too', async function () {
+        const texts = {[A]: ['first', 'one.txt'], [B]: 'other'};
+        const page = await make_list(texts);
+        page.app.remove_note_file(page.note(A), {path: 'one.txt'});
+        await page.fail(`DELETE ${A}/files/one.txt`, 404);
+        await page.answer('GET notes', list(texts));
+        page.app.remove_note(page.note(B));
+        await pause();
+        await page.fail(`DELETE ${B}`, 404);
+        await page.fail('GET notes', 404);
+        assert.deepEqual(page.failures(), ['Not deleted: one.txt', 'Not deleted: “other”']);
+        assert.deepEqual(page.shown(), {[A]: 'first + one.txt', [B]: 'other'});
+    });
+    it('never puts an older list in the place of a newer one, nor tells that it failed', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.app.refresh();
+        page.app.refresh();
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'newest'}), 2);
+        await page.answer('GET notes', list({[A]: 'older'}), 1);
+        await page.fail('GET notes');
+        assert.equal(page.shown()[A], 'newest');
+        assert.deepEqual(page.failures(), []);
+        page.app.refresh();
+        await page.fail('GET notes');
+        assert.deepEqual(page.failures(), ['The notes did not load']);
+    });
+    it('has a new note once: before its answer, after it, and with a list from before it', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.app.refresh();
+        page.app.note_create_start({uid: 'tmp_1', body: 'new'});
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first', [B]: 'new'}), 1);
+        assert.deepEqual(page.shown(), {tmp_1: 'new', [A]: 'first'});
+        page.app.note_create_done({uid: 'tmp_1', note_uid: B, body: 'new'});
+        assert.deepEqual(page.shown(), {[B]: 'new', [A]: 'first'});
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first'}));
+        assert.deepEqual(page.shown(), {[B]: 'new', [A]: 'first'});
+        await page.answer('GET notes', list({[A]: 'first'}));
+        assert.deepEqual(page.shown(), {[A]: 'first'});
+    });
+    it('has a new note once when a list brought it with another text', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'tmp_1', body: 'new'});
+        page.app.refresh();
+        await page.answer('GET notes', list({[B]: ''}));
+        page.app.note_create_done({uid: 'tmp_1', note_uid: B, body: 'new'});
+        assert.deepEqual(page.app.notes.map(v => v.uid), [B]);
+    });
+    it('keeps the card of a new note, where a text may be typed already', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'tmp_1', body: 'new'});
+        page.app.note_create_done({uid: 'tmp_1', note_uid: B, body: 'new'});
+        page.app.refresh();
+        await page.answer('GET notes', list({[B]: 'new'}));
+        assert.equal(page.note(B).key, 'tmp_1');
+    });
+    it('keeps the files of a new note that were added since the list was asked for', async function () {
+        const page = await make_list({});
+        page.app.note_create_start({uid: 'tmp_1', body: 'new'});
+        page.app.note_create_done({uid: 'tmp_1', note_uid: B, body: 'new', pending_create: true});
+        page.app.refresh();
+        page.app.note_files_done({note_uid: B, files: [{path: 'one.txt'}]});
+        await page.answer('GET notes', list({[B]: 'new'}));
+        assert.equal(page.shown()[B], 'new + one.txt');
+    });
+    it('shows a file added to a note whose text is being typed', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.type(A, 'typed so far');
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: ['first', 'shot.png']}));
+        assert.equal(page.shown()[A], 'first + shot.png');
+        assert.equal(page.app.editing_notes.get(A).body, 'typed so far');
+    });
+    it('keeps a text on its way whose note was deleted elsewhere', async function () {
+        const page = await make_list({[A]: 'first', [B]: 'other'});
+        page.save(A, 'second');
+        page.app.refresh();
+        await page.answer('GET notes', list({[B]: 'other'}));
+        assert.equal(page.shown()[A], 'second');
+        await page.fail(`PATCH ${A} second`, 404);
+        assert.equal(page.app.editing_notes.get(A).body, 'second');
+        assert.ok(A in page.shown());
+    });
+    it('takes the notes from the list when the Back button has brought the page back', async function () {
+        const page = await make_list({[A]: 'first'});
+        page.save(A, 'second');
+        await pause();
+        page.app.pageshow_window({persisted: true});
+        await page.answer('GET notes', list({[A]: 'saved on the next page'}));
+        await page.answer(`PATCH ${A} second`);
+        assert.equal(page.shown()[A], 'saved on the next page');
+    });
+    it('knows the jobs by the newest answer', () => check_jobs(make_list({[A]: 'first'})));
+});
+
+describe('the page of a note', function () {
+    it('sends its texts one after another, and tells only of the last', async function () {
+        const page = await make_note_page('first');
+        page.save(A, 'second');
+        page.save(A, 'third');
+        await pause();
+        assert.deepEqual(page.sent(), [`PATCH ${A} second`]);
+        await page.fail(`PATCH ${A} second`);
+        assert.deepEqual(page.failures(), []);
+        await page.fail(`PATCH ${A} third`);
+        assert.deepEqual(page.failures(), ['The note was not saved']);
+        assert.equal(page.app.editing_notes.get(A).body, 'third');
+    });
+    it('shows a saved text at once, and no older one after it', async function () {
+        const page = await make_note_page('first');
+        page.app.refresh();
+        page.save(A, 'second');
+        await pause();
+        await page.answer(`PATCH ${A} second`);
+        assert.equal(page.shown()[A], 'second');
+        await page.answer(`GET ${A}`, note(A, 'first'));
+        await page.answer('GET notes', list({[A]: 'first'}));
+        assert.equal(page.shown()[A], 'second');
+        await page.answer(`GET ${A}`, note(A, 'from the phone'));
+        await page.answer('GET notes', list({[A]: 'from the phone'}));
+        assert.equal(page.shown()[A], 'from the phone');
+    });
+    it('never puts an older answer in the place of a newer one, nor tells that it failed', async function () {
+        const page = await make_note_page('first');
+        page.app.refresh();
+        page.app.refresh();
+        page.app.refresh();
+        for (const [text, i] of [['newest', 2], ['older', 1]]) {
+            await page.answer(`GET ${A}`, note(A, text), i);
+            await page.answer('GET notes', list({[A]: text}), i);
+        }
+        await page.fail(`GET ${A}`);
+        assert.equal(page.shown()[A], 'newest');
+        assert.deepEqual(page.failures(), []);
+        page.app.refresh();
+        await page.fail(`GET ${A}`);
+        assert.deepEqual(page.failures(), ['The note did not load']);
+    });
+    it('is left when its note is gone already', async function () {
+        const page = await make_note_page('first');
+        page.app.remove_note(page.note(A));
+        await pause();
+        await page.fail(`DELETE ${A}`, 404);
+        await page.answer('GET notes', list({}));
+        assert.deepEqual(page.failures(), []);
+        assert.equal(page.location.href, '/');
+    });
+    it('shows the notes that link to it', async function () {
+        const page = await make_note_page('first', {[B]: `see /r/${A}`});
+        const shown = page.app.decorated_note;
+        assert.deepEqual(Array.from(shown.backlinks, v => v.uid), [B]);
+    });
+    it('knows the jobs by the newest answer', () => check_jobs(make_note_page('first')));
+});
+
+async function check_jobs(promise)
+{
+    const page = await promise;
+    page.app.refresh_jobs();
+    page.app.refresh_jobs();
+    await page.answer('GET jobs', {items: [{uid: 'j1', bucket: 'finished'}]}, 1);
+    await page.answer('GET jobs', {items: [{uid: 'j1', bucket: 'active'}]});
+    assert.deepEqual(Array.from(page.app.jobs, v => v.bucket), ['finished']);
+}
+
+async function make_list(texts)
+{
+    const page = make_page('index');
+    page.app.refresh();
+    await page.answer('GET notes', list(texts));
+    return page;
+}
+
+async function make_note_page(text, other_texts = {})
+{
+    const page = make_page('note');
+    page.app.refresh();
+    await page.answer(`GET ${A}`, note(A, text));
+    await page.answer('GET notes', list({[A]: text, ...other_texts}));
+    return page;
+}
+
+// uid → its text, or [its text, …the names of its files]. The newest note is the first, as the server sends them.
+function list(texts)
+{
+    return {items: Object.keys(texts).sort().reverse().map(v => note(v, ...[texts[v]].flat()))};
+}
+
+function note(uid, text, ...paths)
+{
+    return {uid, body: `${text}\n`, files: paths.map(v => ({path: v}))};
+}
+
+function make_page(name)
+{
+    const failures = new Map();
+    const requests = []; // without an answer yet
+    let options;
+    const page = vm.createContext({
+        AbortSignal,
+        Blob,
+        BroadcastChannel: class {},
+        URL,
+        Vue: {
+            createApp: function (value) {
+                options = value;
+                return {component: () => {}, mixin: () => {}};
+            },
+        },
+        clearTimeout,
+        axios: Object.assign(request, {
+            delete: (url, more) => request({...more, method: 'delete', url}),
+            get: (url, more) => request({...more, method: 'get', url}),
+            patch: (url, data, more) => request({...more, method: 'patch', url, data}),
+        }),
+        console: {error: () => {}},
+        document: {addEventListener: () => {}},
+        failures_add: v => failures.set(v.key, v.title),
+        failures_remove: v => failures.delete(v),
+        fetch: async () => ({type: 'basic'}),
+        localStorage: {getItem: () => null, setItem: () => {}},
+        navigator: {},
+        sessionStorage: {getItem: () => null, setItem: () => {}},
+        window: {addEventListener: () => {}, location: {pathname: `/r/${A}/`}, scrollTo: () => {}},
+    });
+    for (const v of ['utils', 'apis', 'in-turn', 'hearts']) {
+        vm.runInContext(fs.readFileSync(`${__dirname}/js/${v}.js`, 'utf8'), page);
+    }
+    page.scroll_anchor_hold = function () {};
+    vm.runInContext(fs.readFileSync(`${__dirname}/${name}.html`, 'utf8').match(/<script>\n((?:const NOTE_UID|const app)[^]*?)<\/script>/)[1], page);
+    const app = make_instance(options);
+    const out = {
+        app,
+        requests,
+        sent: () => requests.map(v => v.what),
+        failures: () => Array.from(failures.values()),
+        location: page.window.location,
+        // `i`, when several alike wait: 0 for the one that was asked for first.
+        answer: async function (what, data = '', i = 0) {
+            take(what, i).resolve({headers: {}, data});
+            await pause();
+        },
+        fail: async function (what, status = 0) {
+            take(what).reject(status ? {response: {status}} : {isAxiosError: true});
+            await pause();
+        },
+        note: v => (app.notes.find(vv => vv.uid === v) || app.note),
+        // uid → its text and the names of its files
+        shown: function () {
+            const notes = (name === 'index') ? app.notes : [app.note];
+            return Object.fromEntries(notes.map(v => [v.uid, [v.body.trim(), v.files.map(vv => vv.path).join(', ')].filter(Boolean).join(' + ')]));
+        },
+        type: function (uid, text) {
+            app.edit_note(out.note(uid));
+            app.editing_notes.get(uid).body = text;
+        },
+        save: function (uid, text) {
+            out.type(uid, text);
+            app.save_note_edit(out.note(uid));
+        },
+    };
+    return out;
+
+    function request({method, url, data, timeout}) {
+        const where = url.replace('/api/v1/notes/', '').replace('/api/v1/', '');
+        const what = [method.toUpperCase(), where, data?.body].filter(Boolean).join(' ');
+        return new Promise((resolve, reject) => requests.push({what, timeout, resolve, reject}));
+    }
+
+    function take(what, i = 0) {
+        const found = requests.filter(v => v.what === what)[i];
+        assert.ok(found, `${what} is not among ${JSON.stringify(requests.map(v => v.what))}`);
+        requests.splice(requests.indexOf(found), 1);
+        return found;
+    }
+}
+
+// What Vue makes of a component, without the page.
+function make_instance({data, computed, methods})
+{
+    return new Proxy({...data(), $refs: {}}, {
+        get: function (values, name, instance) {
+            return computed?.[name] ? computed[name].call(instance) : (methods[name]?.bind(instance) ?? values[name]);
+        },
+    });
+}
+
+// Till all that follows from an answer is done.
+function pause()
+{
+    return new Promise(v => setTimeout(v, 1));
+}
