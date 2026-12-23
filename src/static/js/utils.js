@@ -620,6 +620,11 @@ function is_video_file(file)
         || (!mime.startsWith('audio/') && /\.(m4v|mkv|mov|mp4|ogv|webm)$/i.test(String(file.path || '')));
 }
 
+function has_media_files({files})
+{
+    return (files || []).some(v => is_audio_file(v) || is_video_file(v));
+}
+
 function image_file_summary(file)
 {
     const image = file.details || {};

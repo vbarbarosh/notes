@@ -176,7 +176,7 @@ const app = Vue.createApp({
                 </div>
             </sticky-head>
 
-            <div v-if="has_any_filter && !filtered_notes.length" class="notes-empty">
+            <div v-if="has_no_match" class="notes-empty">
                 No notes match {{ filter_label }}
             </div>
 
@@ -408,6 +408,10 @@ const app = Vue.createApp({
         has_any_filter: function () {
             return !!(this.has_tag_filter || this.links_only || this.link_focus_uid || this.note_query.trim());
         },
+        // Known only when the notes are there.
+        has_no_match: function () {
+            return !!this.stored_notes_asked_at && this.has_any_filter && !this.filtered_notes.length;
+        },
         media_tracks: function () {
             return this.notes.flatMap(note => {
                 const note_cover = (note.files || []).find(file => file.thumbnail_url);
@@ -482,9 +486,7 @@ const app = Vue.createApp({
             const key = 'hearts';
             const uids = [];
             for (const note of this.notes) {
-                const files = note.files || [];
-                const has_media = files.some(v => is_audio_file(v) || is_video_file(v));
-                if (has_media && (this.stored_hearts[note.uid] || files.some(v => v.path === HEARTS_PATH))) {
+                if (has_media_files(note) && (this.stored_hearts[note.uid] || has_hearts_file(note))) {
                     uids.push(note.uid);
                 }
             }
@@ -555,6 +557,9 @@ const app = Vue.createApp({
             }
         },
         note_has_hearts: function (note) {
+            if (!(note.uid in this.notes_hearts)) {
+                return has_hearts_file(note) && has_media_files(note); // they are not loaded yet
+            }
             const tracks = this.notes_hearts[note.uid]?.tracks || {};
             for (const entry of Object.values(tracks)) {
                 if (entry?.hearts?.length > 0) {

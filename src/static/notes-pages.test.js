@@ -7,6 +7,9 @@ const vm = require('vm');
 
 const A = '20210501_000001';
 const B = '20210501_000002';
+const C = '20210501_000003';
+const HEARTS_PATH = 'apps/mini-player/hearts.json';
+const GET_HEARTS = `GET ${A}/files/${HEARTS_PATH}`;
 
 describe('the list of notes', function () {
     it('sends the texts of a note one after another, and shows the last one', async function () {
@@ -222,6 +225,48 @@ describe('the list of notes', function () {
     });
     it('knows the jobs by the newest answer', () => check_jobs(make_list({[A]: 'first'})));
     it('tells that the jobs did not load, till they do', () => check_failed_jobs(make_list({[A]: 'first'})));
+    it('keeps the filter #hearted over a reload, and has its notes before their hearts', async function () {
+        const texts = {[A]: ['loved', 'song.mp3', HEARTS_PATH], [B]: ['plain', 'song.mp3'], [C]: ['silent', HEARTS_PATH]};
+        for (const [filter, uids] of [['notes.selected_tags', [A]], ['notes.excluded_tags', [C, B]]]) {
+            const page = await make_list(texts, {[filter]: '["#hearted","#gone"]'});
+            assert.deepEqual(page.sent(), [GET_HEARTS]);
+            check();
+            page.app.refresh();
+            await page.answer('GET notes', list(texts));
+            check();
+            await page.answer(GET_HEARTS, JSON.stringify({tracks: {'song.mp3': {hearts: [{}]}}}));
+            await page.answer(GET_HEARTS, JSON.stringify({tracks: {'song.mp3': {hearts: [{}]}}}));
+            check();
+
+            function check() {
+                assert.deepEqual([...page.app.selected_tags, ...page.app.excluded_tags], ['#hearted']);
+                assert.deepEqual(Array.from(page.app.filtered_notes, v => v.uid), uids);
+            }
+        }
+    });
+    it('goes by the hearts once they are there', async function () {
+        const page = await make_list({[A]: ['loved', 'song.mp3', HEARTS_PATH]}, {'notes.selected_tags': '["#hearted"]'});
+        await page.fail(GET_HEARTS);
+        assert.deepEqual(page.failures(), ['The hearts did not load']);
+        assert.equal(page.app.filtered_notes.length, 1);
+        page.app.refresh_hearts();
+        await pause();
+        await page.answer(GET_HEARTS, JSON.stringify({tracks: {'song.mp3': {hearts: []}}}));
+        assert.equal(page.app.filtered_notes.length, 0);
+    });
+    it('says that no note matches only when the notes are there', async function () {
+        const page = make_page('index', {'notes.selected_tags': '["#gone"]'});
+        page.app.refresh();
+        assert.equal(page.app.has_no_match, false);
+        await page.fail('GET notes');
+        assert.equal(page.app.has_no_match, false);
+        page.app.refresh();
+        await page.answer('GET notes', list({[A]: 'first'}));
+        assert.equal(page.app.has_no_match, false); // no note has the tag: the filter is gone
+        page.app.note_query = 'nowhere';
+        assert.equal(page.app.has_no_match, true);
+        assert.equal((await make_list({})).app.has_no_match, false); // nor is one looked for
+    });
 });
 
 describe('the page of a note', function () {
@@ -386,9 +431,10 @@ async function check_failed_jobs(promise)
     assert.deepEqual(page.failures(), []);
 }
 
-async function make_list(texts)
+// `stored`: what the browser has kept for the page, by its key.
+async function make_list(texts, stored)
 {
-    const page = make_page('index');
+    const page = make_page('index', stored);
     page.app.refresh();
     await page.answer('GET notes', list(texts));
     return page;
@@ -414,7 +460,7 @@ function note(uid, text, ...paths)
     return {uid, body: `${text}\n`, files: paths.map(v => ({path: v}))};
 }
 
-function make_page(name)
+function make_page(name, stored = {})
 {
     const failures = new Map();
     const requests = []; // without an answer yet
@@ -445,7 +491,7 @@ function make_page(name)
         failures_add: v => failures.set(v.key, v.title),
         failures_remove: v => failures.delete(v),
         fetch: async () => ({type: 'basic'}),
-        localStorage: {getItem: () => null, setItem: () => {}},
+        localStorage: {getItem: v => stored[v] ?? null, setItem: () => {}},
         navigator: {},
         sessionStorage: {getItem: () => null, setItem: () => {}},
         window: {addEventListener: () => {}, location: {pathname: `/r/${A}/`}, scrollTo: () => {}},

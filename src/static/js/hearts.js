@@ -9,6 +9,12 @@ const HEARTS_KEEPALIVE_MAX_BYTES = 60000; // browsers send 64 KB at most for a p
 // Tells the other tabs the uid of a note whose hearts have changed.
 const hearts_channel = new BroadcastChannel('hearts');
 
+// The list of its files tells, before the hearts are loaded, that a note has some.
+function has_hearts_file({files})
+{
+    return (files || []).some(v => v.path === HEARTS_PATH);
+}
+
 // The hearts of a note, null when it has none. Fails when they cannot be known.
 function hearts_load(note_uid)
 {

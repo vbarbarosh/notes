@@ -185,6 +185,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   itself and goes on where it was. It said "session ended" while the shell was
   still at work.
 
+- The filter `#hearted`, to show or to hide, stays after a reload. With a filter
+  on, the list no longer says "No notes match" while the notes are loading.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
