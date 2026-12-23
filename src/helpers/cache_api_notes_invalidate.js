@@ -1,32 +1,19 @@
-const fs_readdir = require('@vbarbarosh/node-helpers/src/fs_readdir');
-const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
-const path = require('path');
+const cache_api_drop = require('./cache_api_drop');
+const cache_api_notes_dir = require('./cache_api_notes_dir');
 
-const CACHE_VERSION = 'v5';
-
+// To be called when the change is on the disk: what is read from then on is new.
 async function cache_api_notes_invalidate(req, note_uid = null)
 {
-    await fs_rmf(path.resolve(req.user_dir, 'cache', 'api', CACHE_VERSION, 'notes.json'));
-    if (!note_uid) {
-        return;
-    }
+    const dir = cache_api_notes_dir(req);
 
-    // Per-note caches are keyed by the note root dir name (`<uid>` or
-    // `<uid>-<name>`), while callers may pass just the uid prefix — the same
-    // semantics as resolve_note_root_name.
-    const notes_cache_dir = path.resolve(req.user_dir, 'cache', 'api', CACHE_VERSION, 'notes');
-    let names;
-    try {
-        names = await fs_readdir(notes_cache_dir);
+    // The list is put together from the copies of the notes, so these go first.
+    // They are keyed by the note root dir name (`<uid>` or `<uid>-<name>`),
+    // while callers may pass just the uid prefix — the same semantics as
+    // resolve_note_root_name.
+    if (note_uid) {
+        await cache_api_drop(`${dir}/notes`, note_uid);
     }
-    catch (error) {
-        if (error.code === 'ENOENT') {
-            return;
-        }
-        throw error;
-    }
-    const matched = names.filter(v => v.startsWith(note_uid));
-    await Promise.all(matched.map(v => fs_rmf(path.resolve(notes_cache_dir, v))));
+    await cache_api_drop(dir, 'notes.json');
 }
 
 module.exports = cache_api_notes_invalidate;

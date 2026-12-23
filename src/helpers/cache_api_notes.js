@@ -1,7 +1,6 @@
 const cache_api = require('./cache_api');
+const cache_api_notes_dir = require('./cache_api_notes_dir');
 const fs_path_safe_resolve = require('./fs_path_safe_resolve');
-
-const CACHE_VERSION = 'v5';
 
 function cache_api_notes(req, note_uid, build)
 {
@@ -10,10 +9,8 @@ function cache_api_notes(req, note_uid, build)
 
 function cache_api_notes_path(req, note_uid)
 {
-    if (!note_uid) {
-        return `${req.user_dir}/cache/api/${CACHE_VERSION}/notes.json`;
-    }
-    return fs_path_safe_resolve(`${req.user_dir}/cache/api/${CACHE_VERSION}/notes`, `${note_uid}.json`);
+    const dir = cache_api_notes_dir(req);
+    return note_uid ? fs_path_safe_resolve(`${dir}/notes`, `${note_uid}.json`) : `${dir}/notes.json`;
 }
 
 module.exports = cache_api_notes;

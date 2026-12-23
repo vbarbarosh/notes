@@ -122,6 +122,14 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   empties one that the page had not listed yet. A saved text keeps its line ends,
   and one that is not in UTF-8 can only be read there: a save destroyed it.
 
+- A note and the list no longer go back to what they were. When they were read just
+  as something changed, the old state was kept and shown again after a reload: the
+  old text of a note, a deleted note, a list without the new one. It stayed so
+  until the next change, and a note edited then lost its newer text.
+
+- A note whose folder has a name of over 250 bytes is no longer missing from the
+  list.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,
