@@ -8,6 +8,9 @@ const sharp = require('sharp');
 const {setTimeout: pause} = require('timers/promises');
 
 const NOTE_UID = '20260718_120000';
+const PICTURES_UID = '20260722_120000';
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"/>';
+const MOVING_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAFoAAAA8AQMAAADcyz8GAAAACGFjVEwAAAABAAAAALQt6aAAAAADUExURTNmzCAiJKkAAAAJcEhZcwAAA+gAAAPoAbV7UmsAAAAQSURBVCjPY2AYBaNgFIAAAAMMAAE5pkKuAAAAAElFTkSuQmCC'; // 90×60
 
 // The whole server, run from a copy of src/ so that its data/ is an empty one. The copy lies in a
 // folder with a dot in front, for an app may well lie in one.
@@ -93,6 +96,12 @@ describe('server', function () {
             assert.equal(headers.get('content-disposition'), 'attachment', name);
             assert.equal(headers.get('content-security-policy'), "sandbox; default-src 'none'", name);
         }
+        await fs.writeFile(path.join(files_root, 'a.svg'), SVG);
+        const {headers} = await fetch(`${base_url}/t/64/${NOTE_UID}/files/a.svg`);
+        assert.equal(headers.get('content-type'), 'image/svg+xml');
+        assert.equal(headers.get('content-disposition'), 'attachment');
+        assert.equal(headers.get('content-security-policy'), "sandbox; default-src 'none'");
+
         for (const name of ['a.txt', 'a.pdf', 'a.docx', 'a.mp4', 'a']) {
             await fs.writeFile(path.join(files_root, name), 'x');
             const {headers} = await fetch(`${base_url}/r/${NOTE_UID}/files/${name}`);
@@ -123,6 +132,95 @@ describe('server', function () {
         assert.match(await read_ok(`/t/64/${NOTE_UID}/files/.a.png`), /PNG/); // the one it has kept
         await fs.writeFile(path.join(files_root, '.a.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
         assert.match(await read_ok(`/t/64/${NOTE_UID}/files/.a.svg`), /^<svg/);
+    });
+
+    it('shows the pictures that browsers show, and a photo the way its camera was held', async function () {
+        const files_root = path.join(root, 'data', 'notes', PICTURES_UID, 'files');
+        await fs.mkdir(files_root, {recursive: true});
+        for (const v of ['avif', 'gif', 'jpeg', 'png', 'tiff', 'webp']) {
+            await fs.writeFile(path.join(files_root, `a.${v}`), await make_picture(90, 60).toFormat(v).toBuffer());
+        }
+        await fs.writeFile(path.join(files_root, 'a.svg'), SVG);
+        await fs.writeFile(path.join(files_root, 'held.jpg'), await make_picture(90, 60).jpeg().withMetadata({orientation: 6}).toBuffer());
+        await fs.writeFile(path.join(files_root, 'moving.png'), Buffer.from(MOVING_PNG, 'base64'));
+
+        const {files} = JSON.parse(await read_ok(`/api/v1/notes/${PICTURES_UID}`));
+        const seen = [];
+        for (const {path: name, thumbnail_url, details} of files) {
+            if (!thumbnail_url) {
+                seen.push(`${name}: a file`);
+                continue;
+            }
+            const {type, body} = await fetch_picture(thumbnail_url.replace('/t/1024/', '/t/45/'));
+            const {width, height} = await sharp(body).metadata();
+            seen.push(`${name}: ${details.width}×${details.height}, ${type} ${width}×${height}`);
+        }
+        assert.deepEqual(seen.toSorted(), [
+            'a.avif: 90×60, image/webp 45×30',
+            'a.gif: 90×60, image/gif 45×30',
+            'a.jpeg: 90×60, image/jpeg 45×30',
+            'a.png: 90×60, image/png 45×30',
+            'a.svg: 90×60, image/svg+xml 90×60',
+            'a.tiff: a file',
+            'a.webp: 90×60, image/webp 45×30',
+            'held.jpg: 60×90, image/jpeg 45×68',
+            'moving.png: 90×60, image/png 45×30',
+        ]);
+    });
+
+    it('shows a picture as it is now, also one that was replaced in its folder', async function () {
+        const file = path.join(root, 'data', 'notes', PICTURES_UID, 'files', 'chart.png');
+        const address = `/t/64/${PICTURES_UID}/files/chart.png`;
+        await fs.mkdir(path.dirname(file), {recursive: true});
+        for (const color of ['#ff0000', '#00ff00', '#ff0000']) {
+            await fs.writeFile(file, await make_picture(300, 200, color).png().toBuffer());
+            const {body} = await fetch_picture(address);
+            const {dominant} = await sharp(body).stats();
+            assert.equal(dominant.r > dominant.g, color === '#ff0000', color);
+        }
+        const kept = path.join(root, 'data', 'thumbnails', 'v4', '64', 'notes', PICTURES_UID, 'files', 'chart.png');
+        const names = await fs.readdir(kept);
+        assert.equal(names.length, 1);
+
+        const {ino} = await fs.stat(path.join(kept, names[0]));
+        await fetch_picture(address);
+        assert.equal((await fs.stat(path.join(kept, names[0]))).ino, ino); // not made again
+    });
+
+    it('gives a picture that has changed another address, for the pages that are open', async function () {
+        const addresses = new Set();
+        for (const color of ['#ff0000', '#00ff00']) {
+            const form = new FormData();
+            form.append('file', new Blob([await make_picture(30, 20, color).png().toBuffer()]), 'a.png');
+            const response = await fetch(`${base_url}/api/v1/notes/${NOTE_UID}/files/changing.png`, {method: 'PUT', body: form});
+            addresses.add((await response.json()).thumbnail_url);
+            await pause(5);
+        }
+        assert.equal(addresses.size, 2);
+    });
+
+    it('sends the picture itself when no thumbnail can be made', async function () {
+        const files_root = path.join(root, 'data', 'notes', PICTURES_UID, 'files');
+        const png = await make_picture(300, 200).png().toBuffer();
+        await fs.mkdir(files_root, {recursive: true});
+        await fs.writeFile(path.join(files_root, 'a.png'), png);
+        // Where the thumbnails would go there is a file, which is as good as a full disk.
+        await fs.mkdir(path.join(root, 'data', 'thumbnails', 'v4'), {recursive: true});
+        await fs.writeFile(path.join(root, 'data', 'thumbnails', 'v4', '77'), '');
+        const {type, body} = await fetch_picture(`/t/77/${PICTURES_UID}/files/a.png`);
+        assert.equal(type, 'image/png');
+        assert.ok(png.equals(body));
+    });
+
+    it('has no thumbnail of a file that is no picture, and says so', async function () {
+        const files_root = path.join(root, 'data', 'notes', PICTURES_UID, 'files');
+        await fs.mkdir(files_root, {recursive: true});
+        await fs.writeFile(path.join(files_root, 'damaged.png'), (await make_picture(300, 200).png().toBuffer()).subarray(0, 40));
+        await fs.writeFile(path.join(files_root, 'a.txt'), 'abc');
+        for (const name of ['damaged.png', 'a.txt']) {
+            const response = await fetch(`${base_url}/t/64/${PICTURES_UID}/files/${name}`);
+            assert.deepEqual([response.status, await response.text()], [400, 'Not an image'], name);
+        }
     });
 
     it('sends nothing of a hidden folder among the notes', async function () {
@@ -275,6 +373,12 @@ describe('server', function () {
         return response.text();
     }
 
+    async function fetch_picture(address) {
+        const response = await fetch(`${base_url}${address}`);
+        assert.equal(response.status, 200, address);
+        return {type: response.headers.get('content-type'), body: Buffer.from(await response.arrayBuffer())};
+    }
+
     // With the address as it is: `fetch` makes `a/../b` a `b` before it asks.
     function read_status(address) {
         const {hostname, port} = new URL(base_url);
@@ -283,3 +387,8 @@ describe('server', function () {
         });
     }
 });
+
+function make_picture(width, height, background = '#3366cc')
+{
+    return sharp({create: {width, height, channels: 3, background}});
+}

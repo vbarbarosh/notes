@@ -606,6 +606,12 @@ async function media_tell({title, url}, reason, retry)
     failures_add({...failure, error, retry});
 }
 
+function is_image_file(file)
+{
+    return String(file.mime || '').startsWith('image/')
+        || /\.(apng|avif|gif|jpe?g|png|svg|webp)$/i.test(String(file.path || ''));
+}
+
 function is_audio_file(file)
 {
     return String(file.mime || '').startsWith('audio/')

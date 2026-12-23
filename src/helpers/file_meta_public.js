@@ -23,11 +23,14 @@ function file_details(meta, mime)
     }
 }
 
+// The size a picture is seen in. A camera that was held upright stores it on its side, with a note how
+// to turn it: from 5 on by a quarter. A browser follows the note, but not in a WebP.
 function image_details(image = {})
 {
+    const is_on_side = (image.orientation >= 5) && (image.format !== 'webp');
     return {
-        width: number_or_null(image.width),
-        height: number_or_null(image.height),
+        width: number_or_null(is_on_side ? image.height : image.width),
+        height: number_or_null(is_on_side ? image.width : image.height),
         pages: number_or_null(image.pages),
     };
 }
@@ -51,11 +54,12 @@ function video_details(video = {})
     const video_stream = (video.streams || []).find(v => v.codec_type === 'video') || {};
     const audio_stream = (video.streams || []).find(v => v.codec_type === 'audio') || {};
     const format = video.format || {};
+    const is_on_side = (video_stream.side_data_list || []).some(v => Math.abs(v.rotation) % 180 === 90);
     return {
         duration_seconds: number_or_null(format.duration ?? video_stream.duration),
         bit_rate: number_or_null(format.bit_rate ?? video_stream.bit_rate),
-        width: number_or_null(video_stream.width),
-        height: number_or_null(video_stream.height),
+        width: number_or_null(is_on_side ? video_stream.height : video_stream.width),
+        height: number_or_null(is_on_side ? video_stream.width : video_stream.height),
         frame_rate: frame_rate_number(video_stream.avg_frame_rate || video_stream.r_frame_rate),
         codec_name: video_stream.codec_name || format.format_name || null,
         audio_codec_name: audio_stream.codec_name || null,

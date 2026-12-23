@@ -475,7 +475,7 @@ app.component('note-card', {
             if (is_video_file(file)) {
                 return 'video';
             }
-            if (path.endsWith('.png') || path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.gif') || path.endsWith('.webp') || path.endsWith('.svg')) {
+            if (is_image_file(file)) {
                 return 'image';
             }
             if (path.endsWith('.json')) {

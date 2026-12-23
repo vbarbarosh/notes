@@ -113,6 +113,11 @@ GET /r/*            Read note resources and files
 
 A file that is itself called `x.meta` is sent at that address, not the metadata of `x`.
 
+A PNG, JPEG, GIF, WebP, AVIF or SVG has the address of its thumbnail in `thumbnail_url`; take it from
+there, for it changes with the picture. A thumbnail does not move. Of an SVG, and of a picture that is
+too large or too damaged for one, the file itself is sent. The `width` and `height` of a photo or a film
+are those it is seen in: of a phone held upright the height is the greater one.
+
 # Adding standalone apps
 
 Apps such as `pdf.html` and `api.html` are standalone pages, not iframes. Files

@@ -32,6 +32,9 @@ describe('note-card', function () {
             failures_remove: v => failures.delete(v),
             get_event_files: v => v.files,
             has_facebook_reel: () => false,
+            is_audio_file: v => v.mime === 'audio/mpeg',
+            is_image_file: v => v.mime === 'image/avif',
+            is_video_file: v => v.mime === 'video/mp4',
             note_label: () => '“Songs”',
         });
         vm.runInContext(fs.readFileSync(`${__dirname}/note-card.js`, 'utf8'), page);
@@ -116,6 +119,10 @@ describe('note-card', function () {
         assert.equal(card.format_note_uid_date(`${UID}-50% #1?`), card.format_note_uid_date(UID));
         assert.match(card.format_note_uid_date(UID), /^2026-1[12]-\d\d \d\d:\d\d$/);
         assert.deepEqual(['my-plans', 'ideas', '99999999_999999-x', ''].map(v => card.format_note_uid_date(v)), ['my', 'ideas', card.format_note_uid_date('99999999_999999'), '']);
+    });
+    it('marks a file by its kind', function () {
+        const files = [{path: 'a', mime: 'image/avif'}, {path: 'a', mime: 'audio/mpeg'}, {path: 'a', mime: 'video/mp4'}, {path: 'A.PDF'}, {path: 'a'}];
+        assert.deepEqual(files.map(v => card.file_icon_class(v)), ['ti-photo', 'ti-music', 'ti-movie', 'ti-file-type-pdf', 'ti-file']);
     });
     it('hands on what goes wrong in a button chosen from the menu by the keyboard', async function () {
         refusal = new Error('unforeseen');

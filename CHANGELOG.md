@@ -25,6 +25,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   yours ever sent two files in one request, the second lies in `temp-uploads/`,
   under another name: take it out first.
 
+- Thumbnails are made anew, each when it is first asked for. What lies beside `v4/` in
+  the folder `thumbnails/` of each user is of no use any more and can be deleted.
+
 ### Security
 
 - A request with a broken address can no longer stop the server.
@@ -265,6 +268,17 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - The app runs in a folder with a dot in its path, such as `~/.local/notes`: no file
   and no picture of a note opened there.
 - A file whose name ends in `.meta` opens.
+
+- WebP, AVIF and moving PNG pictures are shown in a note; they were files to download.
+- A photo taken with the phone held upright no longer lies on its side. The size of
+  such a photo or film is the one it is seen in; its width and height were swapped.
+- A picture that was replaced is shown as it is now, on a page that is open too. A
+  chart that a program draws anew in the folder of a note stayed the first one for
+  ever.
+- A damaged picture is shown as far as it can be read, and so is one of more than 268
+  million dots.
+- A note deleted while its pictures are still loading goes at once; now and then it
+  stayed, with "An error occurred".
 
 ### Dependencies
 

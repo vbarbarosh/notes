@@ -17,18 +17,26 @@ const file_meta_cache = require('./helpers/file_meta_cache');
 const fs = require('fs');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
-const fs_path_dirname = require('@vbarbarosh/node-helpers/src/fs_path_dirname');
 const fs_path_resolve = require('@vbarbarosh/node-helpers/src/fs_path_resolve');
 const fs_path_strict_resolve = require('./helpers/fs_path_strict_resolve');
 const harden_download_headers = require('./helpers/harden_download_headers');
 const html_page_send = require('./helpers/html_page_send');
 const make = require('@vbarbarosh/type-helpers');
+const make_thumbnail = require('./helpers/make_thumbnail');
 const remove_old_uploads = require('./helpers/remove_old_uploads');
 const resolve_note_path = require('./helpers/resolve_note_path');
 const resolve_note_root_name = require('./helpers/resolve_note_root_name');
-const sharp = require('sharp');
 
-const THUMBNAIL_VERSION = 'v3';
+// What the thumbnail of a picture is written in. The others, such as an SVG, are sent themselves.
+const THUMBNAIL_FORMATS = {
+    'image/apng': 'png',
+    'image/avif': 'webp', // an AVIF takes several times as long to write
+    'image/gif': 'gif',
+    'image/jpeg': 'jpeg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+};
+const THUMBNAIL_VERSION = 'v4';
 const PORT = process.env.PORT || 3000;
 const LISTEN = process.env.LISTEN || '127.0.0.1';
 
@@ -293,21 +301,32 @@ async function thumbnail(req, res)
     }
 
     const source_file = `${req.user_dir}/notes/${meta.source.relative}`;
-    if (meta.mime === 'image/svg+xml') {
-        harden_download_headers(res, source_file);
-        express_send_file(res.type(meta.mime), source_file);
-        return;
+    const format = THUMBNAIL_FORMATS[meta.mime];
+    if (format) {
+        // Named after what the picture holds: one that was replaced, by hand in its folder too, has no thumbnail yet.
+        const thumbnail_file = `${req.user_dir}/thumbnails/${THUMBNAIL_VERSION}/${size}/notes/${meta.source.relative}/${meta.sha256}.${format}`;
+        if (await fs_exists(thumbnail_file) || await try_make_thumbnail(req, {source_file, thumbnail_file, format, size})) {
+            express_send_file(res.type(format), thumbnail_file);
+            return;
+        }
     }
 
-    const thumbnail_file = `${req.user_dir}/thumbnails/${THUMBNAIL_VERSION}/${size}/notes/${meta.source.relative}`;
-    if (await fs_exists(thumbnail_file)) {
-        express_send_file(res.type(meta.mime), thumbnail_file);
-        return;
-    }
+    harden_download_headers(res, source_file);
+    express_send_file(res.type(meta.mime), source_file);
+}
 
-    await fs_mkdirp(fs_path_dirname(thumbnail_file));
-    await sharp(source_file).resize({width: size, fit: 'inside', withoutEnlargement: true}).toFile(thumbnail_file);
-    express_send_file(res.type(meta.mime), thumbnail_file);
+// Tells whether there is a thumbnail now. There is none of a picture too large or too damaged, or on
+// a full disk: the browser gets the picture itself then, and shows what it can.
+async function try_make_thumbnail(req, {source_file, thumbnail_file, format, size})
+{
+    try {
+        await make_thumbnail({source_file, thumbnail_file, format, size});
+        return true;
+    }
+    catch (error) {
+        req.log(`[thumbnail_failed] ${JSON.stringify(source_file)} ${JSON.stringify(error.message)}`);
+        return false;
+    }
 }
 
 function set_thumbnail_cache_headers(res, meta, size)

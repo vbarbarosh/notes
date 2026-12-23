@@ -803,10 +803,10 @@ window.CM6 = Object.assign({}, autocomplete, commands, lang_css, lang_html, lang
     if(type && /^text\//.test(type)) return false;
     if(type && /^(image|audio|video)\//.test(type)) return true;
     if(type==='application/pdf') return true;
-    if(/\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|heic|heif|pdf|mp3|wav|ogg|flac|aac|m4a|mp4|webm|mov|avi|mkv|zip|gz|tgz|tar|rar|7z|woff2?|ttf|otf|eot|wasm|exe|dll|so|bin|dat)$/i.test(name||'')) return true;
+    if(/\.(a?png|jpe?g|gif|webp|avif|bmp|ico|tiff?|heic|heif|pdf|mp3|wav|ogg|flac|aac|m4a|mp4|webm|mov|avi|mkv|zip|gz|tgz|tar|rar|7z|woff2?|ttf|otf|eot|wasm|exe|dll|so|bin|dat)$/i.test(name||'')) return true;
     return false;
   }
-  function guessMime(name){ var m=(name||'').toLowerCase().match(/\.([a-z0-9]+)$/); var e=m?m[1]:''; var t={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',bmp:'image/bmp',ico:'image/x-icon',svg:'image/svg+xml',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',m4a:'audio/mp4',aac:'audio/aac',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',pdf:'application/pdf'}; return t[e]||'application/octet-stream'; }
+  function guessMime(name){ var m=(name||'').toLowerCase().match(/\.([a-z0-9]+)$/); var e=m?m[1]:''; var t={png:'image/png',apng:'image/apng',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',bmp:'image/bmp',ico:'image/x-icon',svg:'image/svg+xml',mp3:'audio/mpeg',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',m4a:'audio/mp4',aac:'audio/aac',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',pdf:'application/pdf'}; return t[e]||'application/octet-stream'; }
   // What the page holds of a file: {content: its text}, or {binary, content: its bytes as a data: URL}.
   // A name does not tell which. A text that cannot be saved as it was is there to be read only, and
   // keeps its bytes in `original`.

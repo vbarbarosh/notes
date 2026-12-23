@@ -1,14 +1,15 @@
 const ffprobe = require('@vbarbarosh/ffmpeg-helpers/src/ffprobe');
+const fs = require('fs');
 const fs_lstat = require('@vbarbarosh/node-helpers/src/fs_lstat');
 const fs_mime = require('./fs_mime');
 const fs_mkdirp = require('@vbarbarosh/node-helpers/src/fs_mkdirp');
 const fs_path_dirname = require('@vbarbarosh/node-helpers/src/fs_path_dirname');
 const fs_path_safe_relative = require('./fs_path_safe_relative');
 const fs_path_strict_resolve = require('./fs_path_strict_resolve');
+const fs_prune_empty_dirs = require('./fs_prune_empty_dirs');
 const fs_read_json = require('@vbarbarosh/node-helpers/src/fs_read_json');
 const fs_readdir = require('@vbarbarosh/node-helpers/src/fs_readdir');
 const fs_rmf_and_prune_empty_dirs = require('./fs_rmf_and_prune_empty_dirs');
-const fs_rmrf = require('@vbarbarosh/node-helpers/src/fs_rmrf');
 const fs_sha256 = require('./fs_sha256');
 const fs_stat = require('@vbarbarosh/node-helpers/src/fs_stat');
 const fs_write_json = require('@vbarbarosh/node-helpers/src/fs_write_json');
@@ -16,7 +17,7 @@ const json_stringify_stable = require('@vbarbarosh/node-helpers/src/json_stringi
 const sharp = require('sharp');
 const shell_json = require('@vbarbarosh/node-helpers/src/shell_json');
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 async function file_meta_cache({notes_root, notes_meta_root, relative})
 {
@@ -33,14 +34,15 @@ async function file_meta_cache({notes_root, notes_meta_root, relative})
         mtime_ms: Math.floor(lstat.mtimeMs),
         relative: fs_path_safe_relative(notes_root, source_file),
     };
+    // What an earlier version said of a file holds; only where it had nothing to say is the file read anew.
     const cached = await read_cached(meta_file, source);
-    if (cached) {
+    if (cached && (cached.type || (cached.cache_version === CACHE_VERSION))) {
         return cached;
     }
 
     const out = {
         cache_version: CACHE_VERSION,
-        sha256: await fs_sha256(source_file),
+        sha256: cached ? cached.sha256 : await fs_sha256(source_file),
         mime: await fs_mime(source_file),
         source,
     };
@@ -63,12 +65,18 @@ async function file_meta_cache({notes_root, notes_meta_root, relative})
         out.audio = await shell_json(ffprobe(source_file));
         delete out.audio.format.filename;
         break;
-    case 'image/svg+xml':
+    // The pictures that every browser shows and sharp reads.
+    case 'image/apng':
+    case 'image/avif':
     case 'image/gif':
-    case 'image/png':
     case 'image/jpeg':
-        out.type = 'image';
-        out.image = await sharp(source_file).metadata();
+    case 'image/png':
+    case 'image/svg+xml':
+    case 'image/webp':
+        out.image = await read_image(source_file);
+        if (out.image) {
+            out.type = 'image';
+        }
         break;
     }
 
@@ -84,6 +92,18 @@ async function file_meta_cache({notes_root, notes_meta_root, relative})
     return out;
 }
 
+// What a picture says of itself, however large it is; null when it is too damaged for that.
+async function read_image(source_file)
+{
+    try {
+        return await sharp(source_file, {failOn: 'none', limitInputPixels: false}).metadata();
+    }
+    catch {
+        await fs_stat(source_file); // throws for one that was removed meanwhile, which is another matter
+        return null;
+    }
+}
+
 async function remove_file_meta_cache(notes_meta_root, relative, notes_thumbnails_root = null)
 {
     const meta_file = fs_path_strict_resolve(notes_meta_root, `${relative}.json`);
@@ -96,18 +116,16 @@ async function remove_dir_meta_cache(notes_meta_root, note_uid, notes_thumbnails
 {
     const meta_dir = fs_path_strict_resolve(notes_meta_root, note_uid);
 
-    await fs_rmrf(meta_dir);
+    await remove_dir(meta_dir);
     await remove_dir_thumbnails(notes_thumbnails_root, note_uid);
 }
 
+// What is known of this very file, whichever version wrote it down.
 async function read_cached(meta_file, source)
 {
     try {
         const meta = await fs_read_json(meta_file);
         if (json_stringify_stable(meta.source) !== json_stringify_stable(source)) {
-            return null;
-        }
-        if (meta.cache_version !== CACHE_VERSION) {
             return null;
         }
         if (meta.source?.size !== source.size || meta.source?.mtime_ms !== source.mtime_ms) {
@@ -131,8 +149,9 @@ async function remove_file_thumbnails(notes_thumbnails_root, relative)
 
     const size_roots = await find_thumbnail_size_roots(notes_thumbnails_root);
     await Promise.all(size_roots.map(async function (size_root) {
-        const thumbnail_file = fs_path_strict_resolve(size_root, `notes/${relative}`);
-        await fs_rmf_and_prune_empty_dirs(size_root, thumbnail_file);
+        const thumbnails_dir = fs_path_strict_resolve(size_root, `notes/${relative}`);
+        await remove_dir(thumbnails_dir);
+        await fs_prune_empty_dirs(size_root, fs_path_dirname(thumbnails_dir));
     }));
 }
 
@@ -145,8 +164,14 @@ async function remove_dir_thumbnails(notes_thumbnails_root, note_uid)
     const size_roots = await find_thumbnail_size_roots(notes_thumbnails_root);
     await Promise.all(size_roots.map(async function (size_root) {
         const note_thumbnail_dir = fs_path_strict_resolve(size_root, `notes/${note_uid}`);
-        await fs_rmrf(note_thumbnail_dir);
+        await remove_dir(note_thumbnail_dir);
     }));
+}
+
+// Another request may be writing into the folder: what comes while it is being emptied goes as well.
+async function remove_dir(dir)
+{
+    await fs.promises.rm(dir, {force: true, maxRetries: 10, recursive: true, retryDelay: 20});
 }
 
 async function find_thumbnail_size_roots(notes_thumbnails_root)

@@ -222,6 +222,17 @@ describe('media_play', function () {
     }
 });
 
+describe('is_image_file', function () {
+    it('goes by what is in the file, and by its name while the server has not said', function () {
+        for (const v of [{path: 'a', mime: 'image/avif'}, {path: 'a.txt', mime: 'image/jpeg'}, {path: 'A.WEBP'}, {path: 'b/a.apng', mime: ''}]) {
+            assert.equal(page.is_image_file(v), true, v.path);
+        }
+        for (const v of [{path: 'png'}, {path: 'a.png.txt', mime: 'text/plain'}, {path: 'a.mp4', mime: 'video/mp4'}, {}]) {
+            assert.equal(page.is_image_file(v), false, v.path);
+        }
+    });
+});
+
 describe('note_label', function () {
     it('gives the first line without the marks of a title', function () {
         assert.equal(page.note_label('\n## Trip to Rome \n\nPassports'), '“Trip to Rome”');

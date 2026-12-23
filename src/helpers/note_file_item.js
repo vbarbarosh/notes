@@ -17,8 +17,9 @@ async function note_file_item({user_dir, note_uid, path, lstat = null})
     return {
         path,
         url: note_file_url(note_uid, path),
+        // The address changes with the picture: a page that is open takes a new one for new.
         thumbnail_url: public_meta.mime.startsWith('image/') && public_meta.details !== null
-            ? `/t/1024/${encodeURIComponent(note_uid)}/files/${encode_path(path)}`
+            ? `/t/1024/${encodeURIComponent(note_uid)}/files/${encode_path(path)}?v=${lstat.mtime.getTime()}`
             : null,
         ...public_meta,
         size: lstat.size,
