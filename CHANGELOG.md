@@ -130,6 +130,10 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 - A note whose folder has a name of over 250 bytes is no longer missing from the
   list.
 
+- The JSON Editor can be typed in: the text stays under the caret, long numbers
+  keep their digits, and the text and the columns are there again after a reload.
+  A document that is no list opens too, and a mistake in it is marked.
+
 ### Dependencies
 
 - The image has the newest of everything: Node.js 26.15.1, yt-dlp 2026.12.12,

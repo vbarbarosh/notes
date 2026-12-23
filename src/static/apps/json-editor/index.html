@@ -21,6 +21,7 @@
             --color-code-string: green;
             --color-code-number: red;
             --color-code-selection: lightgray;
+            --color-warning: #b3261e;
         }
 
         :root[data-theme="dark"] {
@@ -36,11 +37,16 @@
             --color-code-string: #6fd3a8;
             --color-code-number: #f08a8a;
             --color-code-selection: #36405c;
+            --color-warning: #f2a6a0;
         }
 
         body {
             background: var(--color-bg);
             color: var(--color-text);
+        }
+
+        [v-cloak] {
+            display: none;
         }
 
         /* smcss's white and green, and CodeMirror, are light only */
@@ -105,6 +111,18 @@
             background: var(--color-line-soft);
         }
 
+        :root[data-theme="dark"] .jsoneditor-statusbar {
+            border-color: var(--color-line-soft);
+            background: var(--color-code-gutter);
+            color: var(--color-code-text);
+        }
+
+        /* ends before the theme switch */
+        .warning {
+            margin-right: 40px;
+            color: var(--color-warning);
+        }
+
         /* in the tab bar's empty right end, clear of the editor's own menu */
         :root .theme-switch-fixed {
             top: 4px;
@@ -136,7 +154,7 @@
 </head>
 <body>
 
-<main id="app" class="abs-f vsplit">
+<main v-cloak id="app" class="abs-f vsplit">
     <ul class="xls xm xp flex-row flex-align-center mi15 white pv10 ph15 bs5 sticky-t">
         <li v-for="tab in tabs" v-bind:key="tab.name">
             <strong v-if="tab.is_active">
@@ -151,24 +169,27 @@
                 copy to clipboard [{{ selection.length }}]
             </button>
         </li>
+        <li v-if="!is_kept" class="warning" role="alert">
+            This text is not kept: copy it before you leave
+        </li>
     </ul>
     <div v-show="tabs_map.json.is_active" class="fluid oa">
-        <jsoneditor ref="jsoneditor" v-model="items" class="hh"></jsoneditor>
+        <jsoneditor v-model="items_str" ref="jsoneditor" class="hh"></jsoneditor>
     </div>
     <div v-show="tabs_map.table.is_active" class="fluid oa">
-        <codemirror ref="codemirror" v-model="columns_str"></codemirror>
-        <table v-on:mousedown.prevent>
+        <codemirror v-model="columns_str" v-on:input="input_columns" ref="codemirror"></codemirror>
+        <table v-if="tabs_map.table.is_active" v-on:mousedown.prevent>
             <thead>
             <tr>
-                <th><input v-on:click="click_all" v-bind:checked="(selection.length == items.length)" type="checkbox"></th>
+                <th><input v-on:click="click_all" v-bind:checked="(selection.length == rows.length)" type="checkbox"></th>
                 <th v-for="column in columns">
                     {{ column.title }}
                 </th>
             </tr>
             </thead>
             <tbody>
-            <tr v-for="item in items" v-on:mousedown="mousedown($event, item)" v-on:mouseover="mouseover(item, $event)" v-bind:class="{green: selection.includes(item)}">
-                <td><input v-bind:checked="selection.includes(item)" type="checkbox"></td>
+            <tr v-for="item in rows" v-on:mousedown="mousedown($event, item)" v-on:mouseover="mouseover(item, $event)" v-bind:class="{green: selection.includes(item)}">
+                <td><input v-on:change="mousedown($event, item)" v-bind:checked="selection.includes(item)" type="checkbox" style="pointer-events: none"></td>
                 <td v-for="column in columns">
                     <div v-if="column.html" v-html="render_column(column, item)"></div>
                     <template v-else-if="column.str">
@@ -207,7 +228,20 @@ import * as view from '@codemirror/view';
 window.CM6 = Object.assign({}, commands, lang_javascript, language, state, view);
 </script>
 <script type="module">
+// All pages of the app share five million characters of the browser's storage: the
+// others need some of them, too.
+const KEPT_LENGTH_MAX = 4e6;
+
+// jsoneditor brings its syntax checker as a `data:` address and has a worker load it,
+// which the policy of the page refuses. A worker made of it is allowed.
+const ace_config = JSONEditor.ace.config;
+const syntax_checker = atob(ace_config.moduleUrl('ace/mode/json_worker').split(',')[1]);
+ace_config.set('loadWorkerFromBlob', false);
+ace_config.setModuleUrl('ace/mode/json_worker', URL.createObjectURL(new Blob([Uint8Array.from(syntax_checker, v => v.charCodeAt(0))], {type: 'text/javascript'})));
+
 // The editor stays out of Vue's reactivity: set on `this` in mounted, not declared in data.
+// Its value is the text as it was typed: a value read from it and set again would be
+// formatted anew under the caret, and a long number would lose its last digits.
 const jsoneditor_component = {
     props: ['modelValue'],
     emits: ['update:modelValue'],
@@ -216,7 +250,7 @@ const jsoneditor_component = {
         modelValue: function () {
             if (this._jsoneditor && this._jsoneditor_value !== this.modelValue) {
                 this._jsoneditor_value = this.modelValue;
-                this._jsoneditor.set(this.modelValue);
+                this._jsoneditor.setText(this.modelValue);
             }
         },
     },
@@ -233,25 +267,30 @@ const jsoneditor_component = {
             indentation: 4,
             onChange: function () {
                 try {
-                    const tmp = _this._jsoneditor.get();
-                    _this._jsoneditor_value = tmp;
-                    _this.$emit('update:modelValue', tmp);
+                    _this._jsoneditor_value = jsoneditor_text(_this._jsoneditor);
+                    _this.$emit('update:modelValue', _this._jsoneditor_value);
                 }
                 catch (error) {
                 }
             },
-            onBlur: function () {
+            // The tree holds values, not a text: it rounds long numbers and lays the lines
+            // anew. What was not changed in it comes back as it was typed.
+            onModeChange: function (mode, prev_mode) {
+                if (prev_mode === 'tree') {
+                    _this._jsoneditor.setText(_this._jsoneditor_value);
+                }
             },
         });
         this._jsoneditor_value = this.modelValue;
-        this._jsoneditor.set(this.modelValue);
+        this._jsoneditor.setText(this.modelValue);
     },
 };
 
     // The editor stays out of Vue's reactivity: set on `this` in mounted, not declared in data.
     const codemirror_component = {
         props: ['modelValue'],
-        emits: ['update:modelValue'],
+        // `input` comes with each change, `update:modelValue` when the editor is left.
+        emits: ['input', 'update:modelValue'],
         template: '<div v-once />',
         watch: {
             modelValue: function () {
@@ -293,9 +332,15 @@ const jsoneditor_component = {
                         ...C.defaultKeymap,
                         ...C.historyKeymap,
                     ]),
+                    C.EditorView.updateListener.of(function (update) {
+                        if (update.docChanged) {
+                            _this.$emit('input', update.state.doc.toString());
+                        }
+                    }),
                     C.EditorView.domEventHandlers({
                         blur: function () {
-                            _this.$emit('update:modelValue', _this._codemirror.state.doc.toString());
+                            _this._codemirror_value = _this._codemirror.state.doc.toString();
+                            _this.$emit('update:modelValue', _this._codemirror_value);
                         },
                     }),
                 ],
@@ -312,12 +357,7 @@ const jsoneditor_component = {
             codemirror: codemirror_component,
         },
         data: function () {
-            return {
-                tabs: [
-                    {name: 'json', title: 'json', is_active: true},
-                    {name: 'table', title: 'table', is_active: false},
-                ],
-                items: json_parse_nothrow(localStorage_read('render_as_table_items', `[
+            const items_str = localStorage_read('render_as_table_items', `[
     {"id": 1, "title": "Ti paj damdasu ih"},
     {"id": 2, "title": "Edutip nogud zumdo deza"},
     {"id": 3, "title": "Fatob"},
@@ -332,7 +372,15 @@ const jsoneditor_component = {
     {"id": 12, "title": "Ivopid"},
     {"id": 13, "title": "Vogvevu igogejnef"}
 ]
-`)),
+`);
+            return {
+                tabs: [
+                    {name: 'json', title: 'json', is_active: true},
+                    {name: 'table', title: 'table', is_active: false},
+                ],
+                items_str,
+                items: json_parse_nothrow(items_str),
+                is_kept: true,
                 columns_str: localStorage_read('render_as_table_columns', `[
     {title: 'id', str: v => v.id},
     {title: 'title', str: v => v.title},
@@ -347,6 +395,10 @@ const jsoneditor_component = {
             tabs_map: function () {
                 return array_index(this.tabs, v => v.name);
             },
+            // An array or an object gives a row per value, any other document none.
+            rows: function () {
+                return (this.items && (typeof this.items === 'object')) ? Object.values(this.items) : [];
+            },
             columns: function () {
                 try {
                     return eval(this.columns_str);
@@ -358,16 +410,15 @@ const jsoneditor_component = {
             },
         },
         watch: {
-            items: function () {
-                localStorage_write('render_as_table_items',  JSON.stringify(this.items));
+            // While a text is half typed the table shows the last one that was whole.
+            items_str: function (next) {
+                this.is_kept = (next.length <= KEPT_LENGTH_MAX) && localStorage_write('render_as_table_items', next);
+                this.items = json_parse_nothrow(next, this.items);
             },
-            columns_str: function (next) {
-                localStorage_write('render_as_table_columns', next);
-            },
             items: function () {
-                if (this.selection) {
+                if (this.selection.length) {
                     const selection_map = array_index(this.selection, v => JSON.stringify(v));
-                    this.selection = this.items.filter(v => selection_map[JSON.stringify(v)]);
+                    this.selection = this.rows.filter(v => selection_map[JSON.stringify(v)]);
                 }
             },
         },
@@ -386,6 +437,9 @@ const jsoneditor_component = {
                     });
                     break;
                 }
+            },
+            input_columns: function (text) {
+                localStorage_write('render_as_table_columns', text);
             },
             click_copy_selection: function () {
                 navigator.clipboard.writeText(JSON.stringify(this.selection));
@@ -432,15 +486,21 @@ const jsoneditor_component = {
                 }
             },
             click_all: function () {
-                if (this.selection.length == this.items.length) {
+                if (this.selection.length == this.rows.length) {
                     this.selection = [];
                 }
                 else {
-                    this.selection = this.items.slice();
+                    this.selection = this.rows.slice();
                 }
             },
         },
     }).mount('#app');
+
+    // The tree gives its text in one line.
+    function jsoneditor_text(jsoneditor)
+    {
+        return (jsoneditor.getMode() === 'tree') ? JSON.stringify(jsoneditor.get(), null, 4) : jsoneditor.getText();
+    }
 
     function json_parse_nothrow(s, default_value = null)
     {
@@ -469,9 +529,11 @@ const jsoneditor_component = {
     {
         try {
             localStorage[prop] = value;
+            return true;
         }
         catch (error) {
             console.log(error);
+            return false;
         }
     }
 
