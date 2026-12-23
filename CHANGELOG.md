@@ -20,6 +20,11 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   `AUTHWALL_TRUST_PROXY=hops/1` in `.env`: without it all visitors count as one,
   and the wrong passwords of one keep the others out.
 
+- The first start clears the folders `chunks/` and `temp-uploads/` of each user of
+  what failed uploads have left there, when it is older than a day. If a script of
+  yours ever sent two files in one request, the second lies in `temp-uploads/`,
+  under another name: take it out first.
+
 ### Security
 
 - A request with a broken address can no longer stop the server.
@@ -45,6 +50,9 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
 
 - `PUT /api/v1/notes/:note_uid/files/*?overwrite=0` makes a file only when its
   path is free, and answers 409 when it is not.
+
+- `DELETE /api/v1/files/upload/:upload_id` drops an upload in chunks that nobody
+  is going to finish.
 
 ### Changed
 
@@ -215,6 +223,18 @@ under Unreleased, and `bin/release` gives those lines to the version it makes.
   deleted the note, and what you typed into one was saved in the other.
 - The long name of a folder stays in its card. Without spaces it ran across the
   whole page.
+
+- An upload that fails leaves nothing on the server. What had come of a film stayed
+  there for ever, out of sight, until the disk was full and not even a photo could
+  be stored. What a closed tab leaves is removed a day later.
+- A large file is stored over a slow line too. At 1 Mbit/s one of 45 MB ended after
+  eleven minutes with "The server answered 408", and so did every further try.
+- A film needs its room on the disk once. For a moment it needed it twice, and did
+  not fit where there was enough for it.
+- When another program cuts or deletes a file that is being sent, the page says that
+  it could not be read. Firefox waited for five minutes first.
+- A script that sends two files in one request is refused, with the reason. It was
+  told that all went well, and one of them was not stored.
 
 ### Dependencies
 

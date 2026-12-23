@@ -41,6 +41,26 @@ describe('what is asked for a note that is still being made', function () {
     });
 });
 
+describe('an upload in chunks', function () {
+    it('is sent, put together and dropped at its own address', async function () {
+        const requests = [];
+        const page = vm.createContext({
+            document: {addEventListener: () => {}},
+            http_delete: v => requests.push(`DELETE ${v}`),
+            http_post_json: v => requests.push(`POST ${v}`),
+            http_post_multipart: v => requests.push(`POST ${v}`),
+            window: {addEventListener: () => {}},
+        });
+        vm.runInContext(fs.readFileSync(`${__dirname}/apis.js`, 'utf8'), page);
+        await page.api_files_upload_start({filename: 'a', total_chunks: 1});
+        await page.api_files_upload_chunk({upload_id: 'x', chunk_index: 0, chunk: {}});
+        await page.api_files_upload_assemble({upload_id: 'x', note_uid: UID});
+        await page.api_files_upload_remove('x');
+        const url = '/api/v1/files/upload';
+        assert.deepEqual(requests, [`POST ${url}/start`, `POST ${url}/x/chunk/0`, `POST ${url}/x/assemble`, `DELETE ${url}/x`]);
+    });
+});
+
 describe('the address of a note', function () {
     it('holds any characters of its uid, which may be the name of a folder', async function () {
         const requests = [];

@@ -54,6 +54,16 @@ describe('fs_write_unique_file', function () {
         assert.equal(path.relative(root, second), 'nested/image_2.png');
     });
 
+    it('gives a name that leads nowhere a place in the folder', async function () {
+        const files_root = path.join(root, 'files');
+        for (const name of ['..', '.', '/', '../..', '\0']) {
+            await fs_write_unique_file(files_root, file(name, 'x'));
+        }
+
+        assert.deepEqual(await fs.readdir(root), ['files']);
+        assert.deepEqual((await fs.readdir(files_root)).sort(), ['file', 'file_2', 'file_3', 'file_4', 'file_5']);
+    });
+
     it('handles parallel writes with the same requested name', async function () {
         const files = await Promise.all([
             fs_write_unique_file(root, file('image.png', 'one')),

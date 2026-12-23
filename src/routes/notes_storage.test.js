@@ -85,6 +85,41 @@ describe('notes on the disk', function () {
         assert.deepEqual(items[0].files.map(v => v.path), ['folder_file.txt']);
     });
 
+    it('keeps no file of a request that it refuses', async function () {
+        const files_root = path.join(notes_root, NOTE_UID, 'files');
+        await fs.mkdir(path.join(files_root, 'docs'), {recursive: true});
+        await fs.writeFile(path.join(files_root, 'a.txt'), 'first');
+        const requests = [
+            ['POST', '20260719_120000/files'],
+            ['PUT', '20260719_120000/files/a.txt'],
+            ['POST', `${NOTE_UID}/files?overwrite=1`],
+            ['PUT', `${NOTE_UID}/files/a.txt?overwrite=0`],
+            ['PUT', `${NOTE_UID}/files/a.txt/b.txt`],
+            ['PUT', `${NOTE_UID}/files/docs`],
+        ];
+        for (const [method, url] of requests) {
+            const response = await app.send_file(method, `/api/v1/notes/${url}`, 'file', 'a.txt', 'second');
+            assert.equal(response.ok, false, `${method} ${url}`);
+        }
+        assert.deepEqual(await app.read_temp_uploads(), []);
+        assert.deepEqual(await fs.readdir(notes_root), [NOTE_UID]);
+        assert.deepEqual((await fs.readdir(files_root)).sort(), ['a.txt', 'docs']);
+        assert.equal(await fs.readFile(path.join(files_root, 'a.txt'), 'utf8'), 'first');
+    });
+
+    it('stores none of two files sent in one request', async function () {
+        for (const [method, url] of [['POST', 'files'], ['PUT', 'files/a.txt']]) {
+            const body = new FormData();
+            for (const v of ['a.txt', 'b.txt']) {
+                body.append('file', new Blob([v]), v);
+            }
+            const response = await fetch(`${app.base_url}/api/v1/notes/${NOTE_UID}/${url}`, {method, body});
+            assert.deepEqual([response.ok, await response.json()], [false, {error: 'A request takes one file'}]);
+        }
+        assert.deepEqual(await app.read_temp_uploads(), []);
+        assert.deepEqual(await fs.readdir(path.join(notes_root, NOTE_UID)), ['README.md']);
+    });
+
     it('changes and deletes only the notes of the user', async function () {
         const others_root = path.join(app.user_dir, 'other', 'notes');
         await write_note(others_root, NOTE_UID, 'not yours\n');

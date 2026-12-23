@@ -4,6 +4,7 @@ const express_routes = require('./express/express_routes');
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
+const {setTimeout: pause} = require('timers/promises');
 
 // Runs the given routes for a test, with an empty folder for the user's data.
 async function test_server(routes, {user_uid = null} = {})
@@ -28,7 +29,7 @@ async function test_server(routes, {user_uid = null} = {})
     });
     const base_url = `http://127.0.0.1:${server.address().port}`;
 
-    return {base_url, server, user_dir, send_json, send_file, close};
+    return {base_url, server, user_dir, send_json, send_file, read_temp_uploads, close};
 
     function send_json(method, url, body) {
         return fetch(`${base_url}${url}`, {
@@ -42,6 +43,15 @@ async function test_server(routes, {user_uid = null} = {})
         const form = new FormData();
         form.append(field, new Blob([contents]), name);
         return fetch(`${base_url}${url}`, {method, body: form});
+    }
+
+    // What requests left there: a refused file goes right after the answer.
+    async function read_temp_uploads() {
+        const dir = path.join(user_dir, 'temp-uploads');
+        for (let i = 0; i < 100 && (await fs.readdir(dir)).length; ++i) {
+            await pause(10);
+        }
+        return fs.readdir(dir);
     }
 
     async function close() {

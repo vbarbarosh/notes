@@ -21,6 +21,7 @@ const fs_path_safe_resolve = require('./helpers/fs_path_safe_resolve');
 const harden_download_headers = require('./helpers/harden_download_headers');
 const html_page_send = require('./helpers/html_page_send');
 const make = require('@vbarbarosh/type-helpers');
+const remove_old_uploads = require('./helpers/remove_old_uploads');
 const resolve_note_path = require('./helpers/resolve_note_path');
 const resolve_note_root_name = require('./helpers/resolve_note_root_name');
 const sharp = require('sharp');
@@ -101,6 +102,10 @@ async function main()
     ]);
 
     app.use(error_handler);
+
+    // Every hour, and now: the server may have ended while files were on their way.
+    setInterval(remove_old_uploads, 3600*1000, data_dir).unref();
+    remove_old_uploads(data_dir);
 
     await express_run(app, PORT, LISTEN, jobs_routes.attach_ws);
 

@@ -8,8 +8,9 @@ let uploads_uid_seq = 0;
 
 const UPLOADS_AT_ONCE = 4; // a browser opens six connections to a server: a save finds one free
 const UPLOADS_NAMED = 20; // how many a message names
-const CHUNKED_UPLOAD_THRESHOLD = 50*1024*1024; // 50 MB
-const CHUNK_SIZE = 10*1024*1024; // 10 MB per chunk
+// A larger file goes in chunks of this size. A request is cut after five minutes, by the server and
+// by a proxy: four of them at once need a line of 0.6 Mbit/s.
+const CHUNK_SIZE = 5*1024*1024;
 
 // `item` is a file, or the entry of a dropped one, which is read when its turn comes.
 async function do_upload_file(note_uid, item)
@@ -19,7 +20,7 @@ async function do_upload_file(note_uid, item)
     await upload_begin(row);
     try {
         const file = await read_upload(item);
-        if (file.size > CHUNKED_UPLOAD_THRESHOLD) {
+        if (file.size > CHUNK_SIZE) {
             return await do_upload_file_chunked(note_uid, file, row);
         }
         return await api_notes_upload_file({
@@ -44,22 +45,29 @@ async function do_upload_file_chunked(note_uid, file, row)
 
     const {upload_id} = await api_files_upload_start({filename, total_chunks, total_size: file.size});
 
-    for (let i = 0; i < total_chunks; i++) {
-        const start = i*CHUNK_SIZE;
-        const chunk = file.slice(start, start + CHUNK_SIZE);
-        await api_files_upload_chunk({
-            upload_id,
-            chunk_index: i,
-            chunk,
-            onProgress: function (event) {
-                if (event.total) {
-                    row.progress = Math.round((i + event.loaded/event.total)/total_chunks*100);
-                }
-            },
-        });
+    try {
+        for (let i = 0; i < total_chunks; i++) {
+            const start = i*CHUNK_SIZE;
+            const chunk = file.slice(start, start + CHUNK_SIZE);
+            await check_blob_end(chunk).catch(e => Promise.reject(upload_unreadable_error(e)));
+            await api_files_upload_chunk({
+                upload_id,
+                chunk_index: i,
+                chunk,
+                onProgress: function (event) {
+                    if (event.total) {
+                        row.progress = Math.round((i + event.loaded/event.total)/total_chunks*100);
+                    }
+                },
+            });
+        }
+        return await api_files_upload_assemble({upload_id, note_uid});
     }
-
-    return api_files_upload_assemble({upload_id, note_uid});
+    catch (error) {
+        // Another try begins anew. Where the server is out of reach, it removes the chunks a day later.
+        api_files_upload_remove(upload_id).catch(e => console.warn('Not removed:', e));
+        throw error;
+    }
 }
 
 // Waits till fewer than UPLOADS_AT_ONCE are on their way. Fails when it is stopped before.
@@ -96,17 +104,26 @@ function uploads_stop()
     }
 }
 
-// A file the browser cannot read is not sent: in Safari its upload never ends, elsewhere it
-// fails as if the server were at fault.
 async function read_upload(item)
 {
     try {
         const file = await read_file(item);
-        await (file.size ? file.slice(0, 1) : file).arrayBuffer(); // a part of an empty one is never read
+        await (file.size ? check_blob_end(file) : file.arrayBuffer()); // a part of an empty one is never read
         return file;
     }
     catch (error) {
         throw upload_unreadable_error(error);
+    }
+}
+
+// What the browser cannot read to its end is not sent: a file that is locked, or that another program
+// has cut or deleted since it was chosen. Its upload would never end in Safari and Firefox, and fail
+// in Chrome as if the server were at fault.
+async function check_blob_end(blob)
+{
+    const end = await blob.slice(-1).arrayBuffer();
+    if (!end.byteLength) {
+        throw new Error('The end is missing'); // Firefox says so, the others throw by themselves
     }
 }
 

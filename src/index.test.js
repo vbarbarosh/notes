@@ -4,6 +4,7 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const sharp = require('sharp');
+const {setTimeout: pause} = require('timers/promises');
 
 const NOTE_UID = '20260718_120000';
 
@@ -21,6 +22,13 @@ describe('server', function () {
         await fs.symlink(path.resolve(__dirname, '..', 'node_modules'), path.join(root, 'node_modules'));
         await fs.mkdir(path.join(root, 'data', 'notes', NOTE_UID), {recursive: true});
         await fs.writeFile(path.join(root, 'data', 'notes', NOTE_UID, 'README.md'), 'Test note\n');
+        await fs.mkdir(path.join(root, 'data', 'temp-uploads'));
+        for (const [name, age_in_hours] of [['left', 25], ['young', 1]]) {
+            const file = path.join(root, 'data', 'temp-uploads', name);
+            const time = new Date(Date.now() - age_in_hours*3600*1000);
+            await fs.writeFile(file, 'x');
+            await fs.utimes(file, time, time);
+        }
 
         proc = child_process.spawn(process.execPath, ['src/index.js'], {
             cwd: root,
@@ -45,6 +53,14 @@ describe('server', function () {
         proc.kill('SIGKILL');
         await closed;
         await fs.rm(root, {recursive: true, force: true});
+    });
+
+    it('removes what an upload left a day ago, before anybody asks for it', async function () {
+        const dir = path.join(root, 'data', 'temp-uploads');
+        for (let i = 0; i < 100 && (await fs.readdir(dir)).length === 2; ++i) {
+            await pause(10);
+        }
+        assert.deepEqual(await fs.readdir(dir), ['young']);
     });
 
     it('serves the pages', async function () {
@@ -120,6 +136,11 @@ describe('server', function () {
         for (let i = 0; i < 3; ++i) {
             assert.equal((await fetch(`${base_url}/api/v1/notes`)).status, 200);
         }
+    });
+
+    it('ends by itself when it is asked to', async function () {
+        proc.kill('SIGTERM');
+        assert.equal(await closed, 0);
     });
 
     async function read_ok(address) {

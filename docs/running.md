@@ -191,7 +191,8 @@ data-notes/users/
     ├── notes/20261222_170013/   one note
     │   ├── README.md            its text
     │   └── files/               what is attached to it
-    └── trash-bin/               what was deleted
+    ├── trash-bin/               what was deleted
+    └── chunks/, temp-uploads/   files on their way; what is left there goes a day later
 data-caddy/                      the certificate, on a server
 ```
 

@@ -255,7 +255,7 @@
         <div class="action-pane" data-action-content="upload">
           <div class="field"><label for="upload-files">Local files</label><input id="upload-files" type="file" multiple></div>
           <div class="field"><label for="upload-folder">Destination folder below files/</label><input id="upload-folder" type="text" placeholder="documents"></div>
-          <div class="upload-status" id="upload-status">Files above 50 MB use 10 MB multipart chunks.</div>
+          <div class="upload-status" id="upload-status">Files above 5 MB go in chunks of 5 MB.</div>
           <button class="button primary" id="upload-button" type="button">POST upload</button>
         </div>
         <div class="action-pane hidden" data-action-content="new">
@@ -314,8 +314,7 @@ const editable_extensions = new Set([
   'svg', 'text', 'toml', 'ts', 'txt', 'xml', 'yaml', 'yml',
 ]);
 const max_edit_size = 2 * 1024 * 1024;
-const chunked_upload_threshold = 50 * 1024 * 1024;
-const upload_chunk_size = 10 * 1024 * 1024;
+const upload_chunk_size = 5 * 1024 * 1024; // a request is cut after five minutes: on a slow line it must not be large
 const REQUEST_TIMEOUT_MS = 120000; // enough for 2 MB on a slow line; one without an answer would hold up all after it
 const name_collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
 const elements = Object.fromEntries(Array.from(document.querySelectorAll('[id]')).map(function (element) {
@@ -862,13 +861,13 @@ async function upload_files()
   }
   finally {
     set_busy(elements.upload_button, false, 'POST upload');
-    elements.upload_status.textContent = 'Files above 50 MB use 10 MB multipart chunks.';
+    elements.upload_status.textContent = 'Files above 5 MB go in chunks of 5 MB.';
   }
 }
 
 async function upload_file(note_uid, path, file, on_progress)
 {
-  if (file.size > chunked_upload_threshold) {
+  if (file.size > upload_chunk_size) {
     return upload_file_chunked(note_uid, path, file, on_progress);
   }
 
@@ -888,18 +887,24 @@ async function upload_file_chunked(note_uid, path, file, on_progress)
     json: {filename: path, total_chunks, total_size: file.size},
   });
 
-  for (let chunk_index = 0; chunk_index < total_chunks; ++chunk_index) {
-    const start = chunk_index * upload_chunk_size;
-    const chunk = file.slice(start, Math.min(file.size, start + upload_chunk_size));
-    const form = new FormData();
-    form.append('chunk', chunk, `${basename(file.name)}.part-${chunk_index}`);
-    await api_request('POST', `/api/v1/files/upload/${started.upload_id}/chunk/${chunk_index}`, {form});
-    on_progress((chunk_index + 1) / total_chunks);
+  try {
+    for (let chunk_index = 0; chunk_index < total_chunks; ++chunk_index) {
+      const start = chunk_index * upload_chunk_size;
+      const chunk = file.slice(start, Math.min(file.size, start + upload_chunk_size));
+      const form = new FormData();
+      form.append('chunk', chunk, `${basename(file.name)}.part-${chunk_index}`);
+      await api_request('POST', `/api/v1/files/upload/${started.upload_id}/chunk/${chunk_index}`, {form});
+      on_progress((chunk_index + 1) / total_chunks);
+    }
+    return await api_request('POST', `/api/v1/files/upload/${started.upload_id}/assemble`, {
+      json: {note_uid, overwrite: false},
+    });
   }
-
-  return api_request('POST', `/api/v1/files/upload/${started.upload_id}/assemble`, {
-    json: {note_uid, overwrite: false},
-  });
+  catch (error) {
+    // Nobody finishes it any more. What this request does not reach, the server removes a day later.
+    api_request('DELETE', `/api/v1/files/upload/${started.upload_id}`).catch(e => console.warn('Not removed:', e));
+    throw error;
+  }
 }
 
 async function create_text_file()

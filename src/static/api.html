@@ -569,7 +569,7 @@
         <div class="workspace-pane hidden" data-pane-content="large">
           <div class="card">
             <h3>Chunked upload workflow</h3>
-            <p class="card-sub">Runs start → chunk uploads → assemble and records every request. Chunks are 10 MB.</p>
+            <p class="card-sub">Runs start → chunk uploads → assemble and records every request. Chunks are 5 MB; when one fails, the upload is dropped.</p>
             <div class="field"><label for="large-file">Local file</label><input id="large-file" type="file"></div>
             <div class="field"><label for="large-file-name">Stored filename</label><input id="large-file-name" type="text" placeholder="folder/large-file.bin"></div>
             <div class="pane-actions"><button class="button primary" id="large-upload" type="button">Run chunked upload</button></div>
@@ -663,6 +663,7 @@ const api_reference = [
       {method: 'POST', path: '/api/v1/files/upload/start', body: '{filename, total_chunks, total_size}', desc: 'Start an upload'},
       {method: 'POST', path: '/api/v1/files/upload/:upload_id/chunk/:chunk_index', body: '{chunk}', desc: 'Upload a multipart chunk'},
       {method: 'POST', path: '/api/v1/files/upload/:upload_id/assemble', body: '{note_uid, overwrite}', desc: 'Assemble and store the file'},
+      {method: 'DELETE', path: '/api/v1/files/upload/:upload_id', desc: 'Drop an upload and its chunks'},
     ],
   },
   {
@@ -1313,29 +1314,9 @@ async function run_chunked_upload()
     show_toast('Choose a local file first.');
     return;
   }
-  const filename = els.large_file_name.value.trim() || file.name;
-  const chunk_size = 10 * 1024 * 1024;
-  const total_chunks = Math.max(1, Math.ceil(file.size / chunk_size));
   set_busy(els.large_upload, true, 'Uploading…');
-  set_upload_progress(0, `Starting ${total_chunks} chunks`);
   try {
-    const start = await api_request('POST', '/api/v1/files/upload/start', {
-      json: {filename, total_chunks, total_size: file.size},
-    });
-    const upload_id = start.data.upload_id;
-    for (let i = 0; i < total_chunks; ++i) {
-      const chunk = file.slice(i * chunk_size, Math.min(file.size, (i + 1) * chunk_size));
-      const form = new FormData();
-      form.append('chunk', chunk, `chunk-${i}`);
-      await api_request('POST', `/api/v1/files/upload/${encodeURIComponent(upload_id)}/chunk/${i}`, {
-        form,
-        request: `multipart chunk ${i + 1}/${total_chunks} · ${format_bytes(chunk.size)}`,
-      });
-      set_upload_progress((i + 1) / total_chunks * 85, `Uploaded chunk ${i + 1} of ${total_chunks}`);
-    }
-    await api_request('POST', `/api/v1/files/upload/${encodeURIComponent(upload_id)}/assemble`, {
-      json: {note_uid: state.selected_note.uid, overwrite: false},
-    });
+    await upload_in_chunks(state.selected_note.uid, els.large_file_name.value.trim() || file.name, file);
     set_upload_progress(100, 'Upload assembled and stored');
     await refresh_files();
     show_toast('Chunked upload complete.');
@@ -1346,6 +1327,35 @@ async function run_chunked_upload()
   }
   finally {
     set_busy(els.large_upload, false, 'Run chunked upload');
+  }
+}
+
+async function upload_in_chunks(note_uid, filename, file)
+{
+  const chunk_size = 5 * 1024 * 1024;
+  const total_chunks = Math.max(1, Math.ceil(file.size / chunk_size));
+  set_upload_progress(0, `Starting ${total_chunks} chunks`);
+  const start = await api_request('POST', '/api/v1/files/upload/start', {
+    json: {filename, total_chunks, total_size: file.size},
+  });
+  const upload_url = `/api/v1/files/upload/${start.data.upload_id}`;
+  try {
+    for (let i = 0; i < total_chunks; ++i) {
+      const chunk = file.slice(i * chunk_size, Math.min(file.size, (i + 1) * chunk_size));
+      const form = new FormData();
+      form.append('chunk', chunk, `chunk-${i}`);
+      await api_request('POST', `${upload_url}/chunk/${i}`, {
+        form,
+        request: `multipart chunk ${i + 1}/${total_chunks} · ${format_bytes(chunk.size)}`,
+      });
+      set_upload_progress((i + 1) / total_chunks * 85, `Uploaded chunk ${i + 1} of ${total_chunks}`);
+    }
+    await api_request('POST', `${upload_url}/assemble`, {json: {note_uid, overwrite: false}});
+  }
+  catch (error) {
+    // Nobody finishes it any more. What this request does not reach, the server removes a day later.
+    api_request('DELETE', upload_url).catch(e => console.warn('Not removed:', e));
+    throw error;
   }
 }
 

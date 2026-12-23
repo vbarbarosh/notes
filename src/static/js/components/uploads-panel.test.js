@@ -3,16 +3,20 @@ const fs = require('fs');
 const vm = require('vm');
 const {setImmediate: tick} = require('timers/promises');
 
+const MB = 1024*1024;
+
 // Classic scripts: their functions become properties of the context.
 let panel;
 let messages = [];
+let removed = [];
 let requests = [];
 const listeners = {};
 const page = vm.createContext({
     Vue: {reactive: v => v},
     api_files_upload_assemble: async v => v,
-    api_files_upload_chunk: async function () {},
-    api_files_upload_start: async v => requests.push(v) && {upload_id: 'x'},
+    api_files_upload_chunk: async v => requests.push(v),
+    api_files_upload_remove: async v => removed.push(v),
+    api_files_upload_start: async v => ({upload_id: `upload ${requests.push(v)}`}),
     api_notes_upload_file: v => new Promise((resolve, reject) => requests.push({...v, resolve, reject})),
     app: {component: (name, options) => panel = options},
     console: {warn: function () {}},
@@ -36,6 +40,7 @@ const uploads = vm.runInContext('uploads', page);
 describe('uploads-panel', function () {
     beforeEach(function () {
         messages = [];
+        removed = [];
         requests = [];
     });
     it('uploads four files at a time, and a new one takes the row of the one that ended', async function () {
@@ -109,13 +114,22 @@ describe('uploads-panel', function () {
         await answer_all();
         await again;
     });
-    it('does not send a file that the browser cannot read', async function () {
+    it('does not send a file that the browser cannot read to its end', async function () {
         const locked = {...make_file('locked.txt'), slice: () => ({arrayBuffer: refuse_reading})};
         const gone = {...make_file('gone.txt'), size: 0, arrayBuffer: refuse_reading}; // a browser says 0 of it
-        for (const file of [locked, gone]) {
+        const cut = {...make_file('cut.txt'), slice: () => make_blob(0)};
+        for (const file of [locked, gone, cut]) {
             await assert.rejects(page.do_upload_file('note', file), {is_unreadable: true, message: 'The browser could not read it'});
         }
         assert.deepEqual([requests.length, uploads.count], [0, 0]);
+    });
+    it('sends no more of a film that another program cuts meanwhile', async function () {
+        const film = make_film(11);
+        film.slice = function (start) {
+            return make_blob(start > 5*MB ? 0 : 1);
+        };
+        await assert.rejects(page.do_upload_file('note', film), {is_unreadable: true});
+        assert.deepEqual([requests.map(v => v.chunk_index), removed], [[undefined, 0, 1], ['upload 1']]);
     });
     it('sends an empty file, and reads no more than a byte of another before', async function () {
         const empty = {...make_file('empty.txt'), size: 0, arrayBuffer: async function () {}};
@@ -129,11 +143,33 @@ describe('uploads-panel', function () {
         await page.do_upload_files('note', [make_folder('photos')], () => assert.fail('nothing to refresh'));
         assert.deepEqual(messages.map(v => [v.title, v.error.message, v.retry]), [['Not uploaded: photos', 'The folder is empty', undefined]]);
     });
-    it('sends a file in pieces under the path of its folder', async function () {
-        const file = {...make_file('film.bin'), size: 51*1024*1024, fullPath: '/films/summer/film.bin'};
+    it('sends a file above 5 MB in pieces, under the path of its folder', async function () {
+        const file = {...make_film(11), fullPath: '/films/summer/film.bin'};
         await page.do_upload_file('note', file);
         await page.do_upload_file('note', {...file, fullPath: undefined});
-        assert.deepEqual(requests.map(v => v.filename), ['/films/summer/film.bin', 'film.bin']);
+        assert.deepEqual(requests.map(v => v.filename ?? v.chunk_index), ['/films/summer/film.bin', 0, 1, 2, 'film.bin', 0, 1, 2]);
+        assert.deepEqual([requests[0].total_chunks, removed], [3, []]);
+        requests = [];
+        const done = page.do_upload_file('note', make_film(5));
+        await answer_all();
+        await done;
+        assert.equal(requests.length, 1);
+    });
+    it('leaves no pieces on the server when one of them or the end fails', async function () {
+        const film = make_film(11);
+        const {api_files_upload_chunk, api_files_upload_assemble} = page;
+        Object.assign(page, {api_files_upload_chunk: v => v.chunk_index ? Promise.reject(new Error('507')) : api_files_upload_chunk(v)});
+        await page.do_upload_files('note', [film], async function () {});
+        assert.deepEqual([messages[0].error.message, requests.length, removed], ['507', 2, ['upload 1']]);
+        Object.assign(page, {api_files_upload_chunk, api_files_upload_assemble: () => Promise.reject(new Error('404'))});
+        await messages[0].retry();
+        assert.deepEqual([messages[1].error.message, requests.length, removed], ['404', 6, ['upload 1', 'upload 3']]);
+        Object.assign(page, {api_files_upload_remove: () => Promise.reject(new Error('no line'))});
+        await messages[1].retry();
+        assert.equal(messages[2].error.message, '404');
+        Object.assign(page, {api_files_upload_assemble});
+        await messages[2].retry();
+        assert.deepEqual([messages.length, requests.length], [3, 14]);
     });
     it('asks before the page is left while files are on their way', function () {
         const {is_busy} = panel.computed;
@@ -189,7 +225,17 @@ describe('read_folders', function () {
 
 function make_file(name)
 {
-    return {name, size: 1, slice: () => ({arrayBuffer: async function () {}})};
+    return {name, size: 1, slice: () => make_blob(1)};
+}
+
+function make_film(size_in_mb)
+{
+    return {...make_file('film.bin'), size: size_in_mb*MB};
+}
+
+function make_blob(size)
+{
+    return {size, slice: () => make_blob(size), arrayBuffer: async () => new ArrayBuffer(size)};
 }
 
 function make_files(count)

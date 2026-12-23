@@ -4,6 +4,7 @@ const cache_api_notes = require('../helpers/cache_api_notes');
 const cache_api_notes_invalidate = require('../helpers/cache_api_notes_invalidate');
 const compute_note_uids = require('../helpers/compute_note_uids');
 const crypto = require('crypto');
+const express_upload = require('../helpers/express/express_upload');
 const file_meta_cache = require('../helpers/file_meta_cache');
 const fs_exists = require('@vbarbarosh/node-helpers/src/fs_exists');
 const fs_lstat = require('@vbarbarosh/node-helpers/src/fs_lstat');
@@ -17,7 +18,6 @@ const fs_prune_empty_dirs = require('../helpers/fs_prune_empty_dirs');
 const fs_read_utf8 = require('@vbarbarosh/node-helpers/src/fs_read_utf8');
 const fs_readdir = require('@vbarbarosh/node-helpers/src/fs_readdir');
 const fs_rename = require('@vbarbarosh/node-helpers/src/fs_rename');
-const fs_rmf = require('@vbarbarosh/node-helpers/src/fs_rmf');
 const fs_rmrf = require('@vbarbarosh/node-helpers/src/fs_rmrf');
 const fs_write = require('@vbarbarosh/node-helpers/src/fs_write');
 const fs_write_atomic = require('../helpers/fs_write_atomic');
@@ -25,24 +25,9 @@ const fs_write_over_file = require('../helpers/fs_write_over_file');
 const fs_write_unique_file = require('../helpers/fs_write_unique_file');
 const harden_download_headers = require('../helpers/harden_download_headers');
 const make = require('@vbarbarosh/type-helpers');
-const multer = require('multer');
 const note_file_item = require('../helpers/note_file_item');
 const resolve_note = require('../helpers/resolve_note');
 const resolve_note_root_name = require('../helpers/resolve_note_root_name');
-
-const upload = multer({
-    storage: multer.diskStorage({
-        destination: function (req, file, callback) {
-            const dir = `${req.user_dir}/temp-uploads`;
-            fs_mkdirp(dir).then(() => callback(null, dir), callback);
-        },
-    }),
-    defParamCharset: 'utf8',
-    limits: {
-        fileSize: 50*1024*1024, // 50MB
-    },
-    preservePath: true,
-});
 
 const routes = [
     {req: 'GET /api/v1/notes', fn: notes_list},
@@ -51,9 +36,9 @@ const routes = [
     {req: 'GET /api/v1/notes/:note_uid/files/{*path}', fn: notes_file_fetch},
     {req: 'GET /api/v1/notes/:note_uid', fn: notes_fetch},
     {req: 'POST /api/v1/notes', fn: notes_create},
-    {req: 'POST /api/v1/notes/:note_uid/files', fn: [upload.array('file'), notes_upload_file]},
+    {req: 'POST /api/v1/notes/:note_uid/files', fn: express_upload({field: 'file', max_mb: 50}, notes_upload_file)},
     {req: 'PATCH /api/v1/notes/:note_uid', fn: notes_update},
-    {req: 'PUT /api/v1/notes/:note_uid/files/{*path}', fn: [upload.single('file'), notes_file_put]},
+    {req: 'PUT /api/v1/notes/:note_uid/files/{*path}', fn: express_upload({field: 'file', max_mb: 50}, notes_file_put)},
     {req: 'PATCH /api/v1/notes/:note_uid/files/{*path}', fn: notes_file_move},
     {req: 'DELETE /api/v1/notes/:note_uid', fn: notes_remove},
     {req: 'DELETE /api/v1/notes/:note_uid/files/{*path}', fn: notes_remove_file},
@@ -265,8 +250,7 @@ async function move_file_excl(source_file, target_file)
 // POST /api/v1/notes/:note_uid/files?overwrite=1 | file=@/path/to/file
 async function notes_upload_file(req, res)
 {
-    const file = req.files?.[0];
-
+    const file = req.file;
     if (!file) {
         res.status(400).send('No file was provided');
         return;
@@ -300,38 +284,18 @@ async function notes_file_put(req, res)
         return;
     }
 
-    let target;
-    try {
-        target = await resolve_note_file_target(req);
-    }
-    catch (error) {
-        await fs_rmf(file.path);
-        throw error;
-    }
-
+    const target = await resolve_note_file_target(req);
     const exists = await fs_exists(target.file_path);
     if (exists && !await file_exists(target.file_path)) {
-        await fs_rmf(file.path);
         res.status(409).send('A directory exists at the requested path');
         return;
     }
 
-    let is_taken = false;
-    try {
-        if (req.query.overwrite === '0') {
-            is_taken = !await move_file_excl(file.path, target.file_path);
-        }
-        else {
-            await fs_mkdirp(fs_path_dirname(target.file_path));
-            await fs_rename(file.path, target.file_path);
-        }
+    if (req.query.overwrite !== '0') {
+        await fs_mkdirp(fs_path_dirname(target.file_path));
+        await fs_rename(file.path, target.file_path);
     }
-    catch (error) {
-        await fs_rmf(file.path);
-        throw error;
-    }
-    if (is_taken) {
-        await fs_rmf(file.path);
+    else if (!await move_file_excl(file.path, target.file_path)) {
         res.status(409).send('A file exists at the requested path');
         return;
     }

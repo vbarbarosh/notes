@@ -209,6 +209,16 @@ describe('demo-browser.html', function () {
         assert.deepEqual(page.names(), ['README.md', '1.txt']);
         assert.equal(page.at('toast').textContent, 'No space left');
     });
+    it('sends a file above 5 MB in chunks, and drops them when one fails', async function () {
+        const page = await make_page({A: {}});
+        page.at('upload-files').files = [new File([new Uint8Array(11*1024*1024)], 'film.bin')];
+        page.failing_path = 'chunk/1';
+        await page.press('upload-button');
+        assert.deepEqual([page.at('toast').textContent, page.disk.A, page.uploads.size], ['No space left', {}, 0]);
+        page.failing_path = null;
+        await page.press('upload-button');
+        assert.deepEqual([page.disk.A, page.uploads.size], [{'film.bin': '5242880 5242880 1048576'}, 0]);
+    });
     it('asks before a new file takes the place of one that is not listed yet', async function () {
         const page = await make_page({A: {}});
         page.disk.A['plan.txt'] = 'all I planned';
@@ -433,6 +443,7 @@ async function make_page(disk, search = '?note=A')
             element_by_id['upload-files'].files = names.map(v => new File([v], v));
             return page.press('upload-button');
         },
+        uploads: new Map(),
     });
     vm.runInContext(shared, page);
     vm.runInContext(script, page);
@@ -447,6 +458,9 @@ async function make_page(disk, search = '?note=A')
     }
 
     async function fetch(url, {method = 'GET', body, signal} = {}) {
+        if (url.startsWith('/api/v1/files/upload/')) {
+            return answer_upload(method, url.slice('/api/v1/files/upload/'.length), body);
+        }
         const [, note_uid, path] = decodeURIComponent(url.split('?')[0]).match(/\/notes(?:\/([^/]+)(?:\/files\/?(.*))?)?$/);
         const name = [method, note_uid, path && path + new URL(url, page.location).search].filter(Boolean).join(' ');
         const i = holds.findIndex(v => v.name === name);
@@ -457,6 +471,30 @@ async function make_page(disk, search = '?note=A')
         const response = await answer(method, note_uid, path, url.endsWith('?overwrite=0'), body);
         await held?.promise;
         return response;
+    }
+
+    // Of a chunk its size is kept, and the file is a list of them.
+    function answer_upload(method, path, body) {
+        const [upload_id, action, chunk_index] = path.split('/');
+        const upload = page.uploads.get(upload_id);
+        if (`${action}/${chunk_index}` === page.failing_path) {
+            return new Response('No space left', {status: 507});
+        }
+        if (upload_id === 'start') {
+            page.uploads.set('u1', {filename: JSON.parse(body).filename, sizes: []});
+            return Response.json({upload_id: 'u1'});
+        }
+        if (action === 'chunk') {
+            upload.sizes[chunk_index] = body.get('chunk').size;
+            return Response.json({});
+        }
+        page.uploads.delete(upload_id);
+        if (method === 'DELETE') {
+            return new Response('');
+        }
+        const {note_uid} = JSON.parse(body);
+        disk[note_uid][upload.filename] = upload.sizes.join(' ');
+        return Response.json(file_item(note_uid, upload.filename));
     }
 
     async function answer(method, note_uid, path, is_new, body) {

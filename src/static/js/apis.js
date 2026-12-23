@@ -140,6 +140,11 @@ async function api_files_upload_assemble({upload_id, note_uid, overwrite})
     return http_post_json(`/api/v1/files/upload/${upload_id}/assemble`, {note_uid: await server_note_uid(note_uid), overwrite});
 }
 
+async function api_files_upload_remove(upload_id)
+{
+    await http_delete(`/api/v1/files/upload/${upload_id}`);
+}
+
 async function api_notes_remove_file({note_uid, filename})
 {
     await http_delete(api_note_file_url(note_uid, filename))

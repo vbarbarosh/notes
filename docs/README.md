@@ -38,6 +38,8 @@ PATCH /api/v1/notes/:note_uid/files/* {path}       Rename or move a file
 DELETE /api/v1/notes/:note_uid/files/*             Move a file to trash
 ```
 
+A request takes one file, of up to 50 MB, and five minutes: then the server cuts it.
+
 ## Chunked uploads
 
 ```
@@ -49,7 +51,19 @@ POST /api/v1/files/upload/:upload_id/chunk/:chunk_index {chunk}
 
 Assemble and store the file
 POST /api/v1/files/upload/:upload_id/assemble {note_uid, overwrite}
+
+Drop the upload and its chunks
+DELETE /api/v1/files/upload/:upload_id
 ```
+
+This way a file can be of any size, and the line slow: a chunk has five minutes of
+its own. The pages send chunks of 5 MB; 25 MB is the most. `total_chunks` is a whole
+number, and `:chunk_index` counts from 0. The chunks may come in any order, and one
+sent again takes the place of the first.
+
+Assembling uses the upload up, even when the file cannot be stored then. It stays as
+it was while a chunk is missing, or when there is no such note. What nobody finishes is
+removed a day after its last chunk.
 
 ## Jobs
 
@@ -163,8 +177,8 @@ current example.
 
 `src/static/demo-browser.html` is a minimal working integration example. It
 treats the note-root `README.md` as the note body and demonstrates listing,
-uploading, editing, moving, and deleting files below `files/`. Uploads above
-50 MB automatically use the chunked multipart upload API.
+uploading, editing, moving, and deleting files below `files/`. A file above 5 MB
+goes through the chunked upload API.
 
 Its helpers in `/js/` keep a text as it was, in your app too:
 
